@@ -103,8 +103,14 @@ def capture(name):
 
 print('Install/launch')
 adb('install','-r',str(ROOT/'dist'/'PathShift-0.3.0.apk'))
-adb('shell','appops','set','com.pathshift.app','MANAGE_EXTERNAL_STORAGE','allow')
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
+# The emulator may ignore the package-scoped appop when Android's shared-storage
+# service has not finished booting. Grant the UID-scoped op and restart the app.
+adb('shell','appops','set','--uid','com.pathshift.app','MANAGE_EXTERNAL_STORAGE','allow')
+adb('shell','appops','set','com.pathshift.app','MANAGE_EXTERNAL_STORAGE','allow')
+permission=adb('shell','appops','get','--uid','com.pathshift.app','MANAGE_EXTERNAL_STORAGE',check=False)
+print('File management appop:', permission)
+adb('shell','am','force-stop','com.pathshift.app',check=False)
 fixture=OUTPUT/'ps_test_file.txt'
 fixture.write_text('test-fixture')
 push_fixture(fixture,'/sdcard/Download/PathShiftSmoke/ps_test_file.txt')
