@@ -277,11 +277,87 @@ public final class PresetCoreTest {
                 "captured category case variants share one new folder");
             ok(!Files.exists(firstCloud),"new shared category not created before Save");
 
-            // A destination nested inside the scanned source would create feedback loops.
+            // The destination FB is nested inside the selected source Temp. Its
+            // existing matching files must NOT be included in the sort.
+            Path tempRoot=Files.createDirectory(sandbox.resolve("Temp"));
+            Path nestedOutput=Files.createDirectories(tempRoot.resolve("FB/Mag")).getParent();
+            Files.createDirectories(tempRoot.resolve("Year1/deep"));
+            Files.createDirectories(tempRoot.resolve("Year2"));
+            Files.write(tempRoot.resolve("Year1/deep/photo__mag__001.jpg"),new byte[]{11,12});
+            Files.write(tempRoot.resolve("Year2/shot__sun__002.jpg"),new byte[]{13});
+            Files.write(tempRoot.resolve("Year2/unmatched.jpg"),new byte[]{14});
+            Files.write(tempRoot.resolve("FB/Mag/old__mag__099.jpg"),new byte[]{15,16,17});
+            PresetCore.Settings nestedCategory=new PresetCore.Settings();
+            nestedCategory.kind=PresetCore.Kind.SORT_REGEX_GROUP;
+            nestedCategory.destinationParent=nestedOutput;
+            nestedCategory.filter="__([A-Za-z]+)__";
+            nestedCategory.ignoreCase=true;
+            nestedCategory.recursive=true;
+            nestedCategory.preserveSubfolders=false;
+            nestedCategory.createMissingCategories=true;
+            List<RenameCore.Entry> nestedScan=RenameCore.scan(tempRoot,new AtomicBoolean(false),null);
+            List<PresetCore.Proposal> nestedMoves=PresetCore.preview(tempRoot,nestedScan,nestedCategory);
+            eq(2,nestedMoves.size(),"nested destination existing matching files excluded");
+            ok(nestedMoves.stream().noneMatch(p->p.entry.path.startsWith("FB/")),
+                "existing destination files are not processed again");
+            ok(nestedMoves.stream().anyMatch(p->p.target.equals(nestedOutput.resolve("Mag/photo__mag__001.jpg"))),
+                "existing category folder inside source selected");
+            ok(nestedMoves.stream().anyMatch(p->p.target.equals(nestedOutput.resolve("sun/shot__sun__002.jpg"))),
+                "missing category folder inside source selected");
+            ok(Files.exists(tempRoot.resolve("Year1/deep/photo__mag__001.jpg")),
+                "nested preview does not move source file");
+            ok(Files.exists(nestedOutput.resolve("Mag/old__mag__099.jpg")),
+                "nested preview preserves existing destination file");
+            ok(!Files.exists(nestedOutput.resolve("sun")),
+                "nested preview does not create missing category");
+            PresetCore.Plan nestedPlan=PresetCore.plan(tempRoot,nestedScan,nestedMoves);
+            ok(nestedPlan.okay(),"nested destination move plan valid");
+            PresetCommit.commit(tempRoot,nestedScan,nestedPlan,msg->{});
+            ok(Files.exists(nestedOutput.resolve("Mag/photo__mag__001.jpg")),
+                "existing Mag destination receives file after Save");
+            ok(Files.exists(nestedOutput.resolve("sun/shot__sun__002.jpg")),
+                "missing sun folder created after Save");
+            ok(Files.exists(nestedOutput.resolve("Mag/old__mag__099.jpg")),
+                "existing sorted file untouched after Save");
+            ok(Files.exists(tempRoot.resolve("Year2/unmatched.jpg")),
+                "unmatched file untouched after Save");
+            ok(!Files.exists(tempRoot.resolve("Year1/deep/photo__mag__001.jpg")),
+                "original file absent after Save");
+            nestedScan=RenameCore.scan(tempRoot,new AtomicBoolean(false),null);
+            nestedMoves=PresetCore.preview(tempRoot,nestedScan,nestedCategory);
+            eq(0,nestedMoves.size(),"repeating preset never reprocesses destination contents");
+
+            // A collision with an existing file in FB must block the operation.
+            Files.write(tempRoot.resolve("Year1/deep/collision__mag__003.jpg"),new byte[]{9});
+            Files.write(nestedOutput.resolve("Mag/collision__mag__003.jpg"),new byte[]{8});
+            nestedScan=RenameCore.scan(tempRoot,new AtomicBoolean(false),null);
+            nestedMoves=PresetCore.preview(tempRoot,nestedScan,nestedCategory);
+            nestedPlan=PresetCore.plan(tempRoot,nestedScan,nestedMoves);
+            ok(!nestedPlan.okay(),"existing file in nested destination blocks Save");
+            ok(Files.exists(tempRoot.resolve("Year1/deep/collision__mag__003.jpg")),
+                "invalid plan does not move colliding source file");
+
+            // Source and destination cannot be the exact same root.
+            nestedCategory.destinationParent=tempRoot;
+            boolean sameRootRejected=false;
+            try{PresetCore.preview(tempRoot,nestedScan,nestedCategory);}
+            catch(IOException expected){sameRootRejected=true;}
+            ok(sameRootRejected,"same source and destination parent rejected");
+            nestedCategory.destinationParent=nestedOutput;
+
+            // Segment-aware paths: FB2 must not be excluded with FB.
+            Files.createDirectory(tempRoot.resolve("FB2"));
+            Files.write(tempRoot.resolve("FB2/other__sun__004.jpg"),new byte[]{10});
+            nestedScan=RenameCore.scan(tempRoot,new AtomicBoolean(false),null);
+            nestedMoves=PresetCore.preview(tempRoot,nestedScan,nestedCategory);
+            ok(nestedMoves.stream().anyMatch(p->p.entry.path.startsWith("FB2/")),
+                "sibling FB2 remains sortable when FB is destination");
+
+            // A destination nested under the source is supported, but identical roots are not.
             category.destinationParent=groupInput.resolve("2024");
             badGroup=false;
             try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
-            ok(badGroup,"destination inside scanned source rejected");
+            ok(!badGroup,"destination nested inside the source is supported");
             category.destinationParent=groupDest;
             category.filterFullPath=true;
             category.filter="^(2024)/deep/";

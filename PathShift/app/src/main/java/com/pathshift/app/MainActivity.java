@@ -555,6 +555,8 @@ public class MainActivity extends Activity {
                 presetFilterInput=edit(presetSettings.filter,"e.g. __(mag|sun)__ or __([A-Za-z]+)__");
                 destination.addView(presetFilterInput,spacing(dp(6),dp(8)));
                 destination.addView(label("Example: photo__mag__001.jpg → Mag/photo__mag__001.jpg if Mag exists in your chosen destination. Anything in (...) becomes $1. Unmatched files stay where they are.",12,MUTED,false));
+                destination.addView(label("The destination CAN be inside the source (for example, Temp/FB). Files already in that destination are excluded and will not be moved again.",12,ACCENT,false),spacing(dp(6),dp(4)));
+                destination.addView(label("Your regex searches filenames by default, not /storage/emulated/0/... . To search folders too, select Match full relative path. Relative paths start inside Files to process.",11,MUTED,false),spacing(dp(4),dp(8)));
                 LinearLayout categoryOptions=card();body.addView(categoryOptions,spacing(dp(11),0));
                 presetIgnoreSwitch=createToggle(categoryOptions,"Ignore case (also reuse Mag for mag)",presetSettings.ignoreCase);
                 presetPathSwitch=createToggle(categoryOptions,"Match full relative path instead of filename",presetSettings.filterFullPath);
@@ -727,9 +729,19 @@ public class MainActivity extends Activity {
                 if(p.target.startsWith(categoryRoot) && p.target.getNameCount()>categoryRoot.getNameCount())
                     groups.add(categoryRoot.relativize(p.target).getName(0).toString().toLowerCase(java.util.Locale.ROOT));
             }
-            int fileCount=0;for(RenameCore.Entry entry:presetSnapshot)if(!entry.directory)fileCount++;
-            presetSummary.setText(presetProposals.size()+" matched · "+(fileCount-presetProposals.size())
-                +" unmatched or outside scope · "+groups.size()+" category folders · "+selected+" selected");
+            int fileCount=0, alreadyInDestination=0;
+            Path sourceRoot=folder.toPath().toAbsolutePath().normalize();
+            for(RenameCore.Entry entry:presetSnapshot)if(!entry.directory){
+                fileCount++;
+                if(categoryRoot.startsWith(sourceRoot) &&
+                    sourceRoot.resolve(entry.path).normalize().startsWith(categoryRoot))
+                    alreadyInDestination++;
+            }
+            presetSummary.setText(presetProposals.size()+" matched · "
+                +Math.max(0,fileCount-presetProposals.size()-alreadyInDestination)
+                +" unmatched/out of scope · "+alreadyInDestination
+                +" already in destination (ignored) · "+groups.size()
+                +" category folders · "+selected+" selected");
         } else presetSummary.setText(presetSnapshot.size()+" paths checked · " + presetProposals.size()
             +" proposed · "+selected+" selected");
         int groups=presetPlan.conflicts.size();

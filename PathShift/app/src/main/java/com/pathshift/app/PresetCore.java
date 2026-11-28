@@ -82,8 +82,11 @@ public final class PresetCore {
             if (s.destinationParent == null || !Files.isDirectory(s.destinationParent))
                 throw new IOException("Choose the destination parent folder (for example, Folder B).");
             destination = s.destinationParent.toAbsolutePath().normalize();
-            if (destination.startsWith(base))
-                throw new IOException("The destination must be outside the source folder, so sorted files are not scanned again.");
+            // A destination nested under the source (for example Temp/FB) is safe:
+            // matching files already there are excluded below, so no loop occurs.
+            if (destination.equals(base))
+                throw new IOException("Choose a separate destination folder inside or outside the source. "
+                    + "The source and destination parent cannot be identical.");
             if (!sameVolume(base, destination))
                 throw new IOException("Source and destination must be on the same storage volume. Choose another destination.");
             if (s.filter.trim().isEmpty())
@@ -126,6 +129,10 @@ public final class PresetCore {
         for (RenameCore.Entry entry : entries) {
             if (entry.directory) continue; // presets never move complete directory trees
             if (!s.recursive && entry.path.indexOf('/') >= 0) continue;
+            // Exclude the chosen destination subtree before regex matching.
+            // Path.startsWith compares segments; FB2 is not considered inside FB.
+            if (s.kind == Kind.SORT_REGEX_GROUP
+                    && base.resolve(entry.path).normalize().startsWith(destination)) continue;
             String filename = RenameCore.name(entry.path);
             String matchInput = s.filterFullPath ? entry.path : filename;
             Matcher categoryMatch = filter == null ? null : filter.matcher(matchInput);
@@ -156,8 +163,10 @@ public final class PresetCore {
                                 + ". Turn on Create missing category folders, or change the regex.");
                         categoryFolders.put(categoryKey, categoryFolder);
                     }
-                    if (categoryFolder.startsWith(base))
-                        throw new IOException("Category " + category + " would move files back inside the source folder.");
+                    // Nested category folders are permitted: their whole parent
+                    // destination subtree was excluded from processing above.
+                    if (categoryFolder.equals(base))
+                        throw new IOException("A category cannot be the source folder itself.");
                     if (Files.exists(categoryFolder, LinkOption.NOFOLLOW_LINKS)
                             && !Files.isDirectory(categoryFolder, LinkOption.NOFOLLOW_LINKS))
                         throw new IOException("The category destination is a file, not a folder: " + categoryFolder);

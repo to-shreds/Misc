@@ -8,8 +8,8 @@ BIN="$SDK/build-tools/$TOOLS"
 JAR="$SDK/platforms/android-$API/android.jar"
 OUT=build/android
 DIST=dist
-VERSION="${PATHSHIFT_VERSION:-0.3.0}"
-VERSION_CODE="${PATHSHIFT_VERSION_CODE:-7}"
+VERSION="${PATHSHIFT_VERSION:-0.3.1}"
+VERSION_CODE="${PATHSHIFT_VERSION_CODE:-8}"
 for x in aapt2 d8 zipalign apksigner; do test -x "$BIN/$x" || { echo "Missing $BIN/$x" >&2; exit 1; }; done
 test -f "$JAR" || { echo "Missing $JAR" >&2; exit 1; }
 rm -rf "$OUT"

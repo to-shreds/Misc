@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.3.0.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.3.1.apk'))
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 # The emulator may ignore the package-scoped appop when Android's shared-storage
 # service has not finished booting. Grant the UID-scoped op and restart the app.
@@ -238,5 +238,43 @@ assert 'photo__sun__012.jpg' in adb('shell','ls','/sdcard/Download/PathShiftCate
 assert 'photo__mag__011.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
 assert 'photo__sun__012.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
 capture('10-regex-group-saved.png')
-print('PASS: Find and Rename, new-folder preset, and recursive capture-group sorting to existing/new categories, with no changes before Save')
+tap(by_text('Done'))
+
+print('Nested destination: source parent includes the output FB directory')
+adb('shell','mkdir','-p','/sdcard/Download/PathShiftSmoke/FB/Mag')
+adb('shell','mkdir','-p','/sdcard/Download/PathShiftSmoke/year/deep')
+already=OUTPUT/'old__mag__099.jpg'
+already.write_text('existing-destination-content')
+push_fixture(already,'/sdcard/Download/PathShiftSmoke/FB/Mag/old__mag__099.jpg')
+new_mag=OUTPUT/'new__mag__021.jpg'
+new_mag.write_text('nested-source-mag')
+push_fixture(new_mag,'/sdcard/Download/PathShiftSmoke/year/deep/new__mag__021.jpg')
+new_sun=OUTPUT/'new__sun__022.jpg'
+new_sun.write_text('nested-source-sun')
+push_fixture(new_sun,'/sdcard/Download/PathShiftSmoke/year/deep/new__sun__022.jpg')
+# The source folder remains PathShiftSmoke. Choose its own FB child
+# as the category parent, instead of PathShiftCategories.
+tap(by_text('Choose folder'))
+tap(by_text('..   Go up'))
+tap(by_text('PathShiftSmoke/'))
+tap(by_text('FB/'))
+tap(by_text('Use this folder'))
+capture('11-nested-destination-settings.png')
+tap(by_text('Preview changes'))
+by_text('Review preset changes')
+assert 'new__mag__021.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+assert 'new__sun__022.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+assert 'old__mag__099.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/FB/Mag')
+capture('12-nested-destination-preview.png')
+tap(by_text('Save changes'))
+tap(by_text('Save now'))
+by_text('Saved')
+assert 'new__mag__021.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/FB/Mag')
+assert 'new__sun__022.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/FB/sun')
+assert 'old__mag__099.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/FB/Mag')
+assert 'new__mag__021.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+assert 'new__sun__022.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+capture('13-nested-destination-saved.png')
+print('PASS: Find/Rename, external destination, nested source/destination FB category sorting; no writes before Save')
+
 
