@@ -262,6 +262,21 @@ public final class PresetCoreTest {
             ok(categoryMoves.stream().anyMatch(p->p.target.getFileName().toString().equals(
                 "shared__mag__006 (2).jpg")),"numeric conflict suffix preserves extension");
 
+            // Differently cased categories with no existing folder must converge on
+            // one planned category root, not create separate Cloud/cloud folders.
+            Files.write(groupInput.resolve("2024/deep/one__CLOUD__030.jpg"),new byte[]{1});
+            Files.write(groupInput.resolve("2025/another/two__cloud__031.jpg"),new byte[]{2});
+            categoryScan=RenameCore.scan(groupInput,new AtomicBoolean(false),null);
+            categoryMoves=PresetCore.preview(groupInput,categoryScan,category);
+            Path firstCloud=null,secondCloud=null;
+            for(PresetCore.Proposal p:categoryMoves){
+                if(p.entry.path.endsWith("one__CLOUD__030.jpg"))firstCloud=p.target.getParent();
+                if(p.entry.path.endsWith("two__cloud__031.jpg"))secondCloud=p.target.getParent();
+            }
+            ok(firstCloud!=null && firstCloud.equals(secondCloud),
+                "captured category case variants share one new folder");
+            ok(!Files.exists(firstCloud),"new shared category not created before Save");
+
             // A destination nested inside the scanned source would create feedback loops.
             category.destinationParent=groupInput.resolve("2024");
             badGroup=false;
