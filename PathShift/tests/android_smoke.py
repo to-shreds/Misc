@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.2.0.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.3.0.apk'))
 adb('shell','appops','set','com.pathshift.app','MANAGE_EXTERNAL_STORAGE','allow')
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 fixture=OUTPUT/'ps_test_file.txt'
@@ -191,4 +191,46 @@ assert 'preset_file.txt' not in adb('shell','ls','/sdcard/Download/PathShiftSmok
 new_path=adb('shell','find','/sdcard/Download','-name','preset_file.txt')
 assert 'New folder/preset_file.txt' in new_path, new_path
 capture('07-preset-saved.png')
-print('PASS: read-only Find, regex Rename, and external-destination folder preset with preview and Save')
+tap(by_text('Done'))
+
+print('Regex-group preset: recursive source, existing and new destination folders')
+adb('shell','mkdir','-p','/sdcard/Download/PathShiftSmoke/year/deep')
+adb('shell','mkdir','-p','/sdcard/Download/PathShiftCategories/Mag')
+regex_fixture=OUTPUT/'photo__mag__011.jpg'
+regex_fixture.write_text('category-test-1')
+push_fixture(regex_fixture,'/sdcard/Download/PathShiftSmoke/year/deep/photo__mag__011.jpg')
+other_fixture=OUTPUT/'photo__sun__012.jpg'
+other_fixture.write_text('category-test-2')
+push_fixture(other_fixture,'/sdcard/Download/PathShiftSmoke/year/deep/photo__sun__012.jpg')
+tap(by_text('‹ All presets'))
+by_text('Quick actions')
+tap(by_text('Sort by regex group'))
+by_text('CATEGORY REGEX  •  $1 NAMES THE FOLDER')
+tap(by_text('Choose folder'))
+tap(by_text('PathShiftCategories/'))
+tap(by_text('Use this folder'))
+inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+assert len(inputs)>=1, 'Category regex field missing'
+tap(inputs[0])
+# The Android shell needs its parentheses protected; check the resulting actual text.
+adb('shell','input','text',"'__([a-z]+)__'")
+entered=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+assert entered[0].attrib.get('text')=='__([a-z]+)__', 'Regex typing failed: '+repr(entered[0].attrib.get('text'))
+adb('shell','input','keyevent','4')
+capture('08-regex-group-editor.png')
+tap(by_text('Preview changes'))
+by_text('Review preset changes')
+assert 'photo__mag__011.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep'), 'Preview modified Mag file'
+assert 'photo__sun__012.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep'), 'Preview modified Sun file'
+assert not adb('shell','ls','/sdcard/Download/PathShiftCategories').splitlines().__contains__('sun'), 'Preview created missing category'
+capture('09-regex-group-preview.png')
+tap(by_text('Save changes'))
+tap(by_text('Save now'))
+by_text('Saved')
+assert 'photo__mag__011.jpg' in adb('shell','ls','/sdcard/Download/PathShiftCategories/Mag')
+assert 'photo__sun__012.jpg' in adb('shell','ls','/sdcard/Download/PathShiftCategories/sun')
+assert 'photo__mag__011.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+assert 'photo__sun__012.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/year/deep')
+capture('10-regex-group-saved.png')
+print('PASS: Find and Rename, new-folder preset, and recursive capture-group sorting to existing/new categories, with no changes before Save')
+

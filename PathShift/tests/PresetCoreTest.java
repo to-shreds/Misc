@@ -173,6 +173,107 @@ public final class PresetCoreTest {
             eq(1,num,"Rename auto-number suffix for duplicate");
             ren=RenameCore.plan(e,c);
             ok(ren.okay(),"Rename auto-number leaves valid plan");
+
+            // Capture-group sorting: flatten hundreds of nested source folders into a few
+            // existing or new top-level destination categories, without renaming files.
+            Path groupInput=Files.createDirectory(sandbox.resolve("Regex Input"));
+            Path groupDest=Files.createDirectory(sandbox.resolve("Category Output"));
+            Files.createDirectories(groupInput.resolve("2024/deep"));
+            Files.createDirectories(groupInput.resolve("2025/another"));
+            Files.createDirectory(groupDest.resolve("Mag"));
+            Files.createDirectory(groupDest.resolve("sun"));
+            Files.write(groupInput.resolve("2024/deep/pic__mag__001.jpg"),new byte[]{1,2});
+            Files.write(groupInput.resolve("2025/another/shot__SUN__002.jpg"),new byte[]{3});
+            Files.write(groupInput.resolve("2025/another/scan__new__003.jpg"),new byte[]{4});
+            Files.write(groupInput.resolve("2024/deep/unmatched.jpg"),new byte[]{5});
+            PresetCore.Settings category=new PresetCore.Settings();
+            category.kind=PresetCore.Kind.SORT_REGEX_GROUP;
+            category.destinationParent=groupDest;
+            category.filter="__([A-Za-z]+)__";
+            category.ignoreCase=true;
+            category.recursive=true;
+            category.preserveSubfolders=false;
+            category.createMissingCategories=true;
+            List<RenameCore.Entry> categoryScan=RenameCore.scan(groupInput,new AtomicBoolean(false),null);
+            List<PresetCore.Proposal> categoryMoves=PresetCore.preview(groupInput,categoryScan,category);
+            eq(3,categoryMoves.size(),"three source files matched group regex; nonmatches skipped");
+            ok(categoryMoves.stream().anyMatch(p->p.target.equals(groupDest.resolve("Mag/pic__mag__001.jpg"))),
+                "existing case-insensitive Mag category reused without changing source filename");
+            ok(categoryMoves.stream().anyMatch(p->p.target.equals(groupDest.resolve("sun/shot__SUN__002.jpg"))),
+                "existing lowercase folder reused for uppercase capture");
+            ok(categoryMoves.stream().anyMatch(p->p.target.equals(groupDest.resolve("new/scan__new__003.jpg"))),
+                "new category folder proposal resolved from capture group");
+            ok(!Files.exists(groupDest.resolve("new")),"preview does not create category folders");
+            ok(Files.exists(groupInput.resolve("2024/deep/pic__mag__001.jpg")),"preview does not move originals");
+            PresetCore.Plan groupPlan=PresetCore.plan(groupInput,categoryScan,categoryMoves);
+            ok(groupPlan.okay(),"existing category and new category destinations pass validation");
+            PresetCommit.commit(groupInput,categoryScan,groupPlan,msg->{});
+            ok(Files.exists(groupDest.resolve("Mag/pic__mag__001.jpg")),"Mag file moved after Save");
+            ok(Files.exists(groupDest.resolve("sun/shot__SUN__002.jpg")),"Sun file moved after Save");
+            ok(Files.exists(groupDest.resolve("new/scan__new__003.jpg")),"missing category created on Save");
+            ok(Files.exists(groupInput.resolve("2024/deep/unmatched.jpg")),"unmatched file remains in original folder");
+            ok(!Files.exists(groupInput.resolve("2024/deep/pic__mag__001.jpg")),"original file removed only on Save");
+            eq(2,Files.readAllBytes(groupDest.resolve("Mag/pic__mag__001.jpg")).length,
+                "file bytes preserved by in-volume metadata move");
+
+            Files.write(groupInput.resolve("2024/deep/stray__mystery__004.jpg"),new byte[]{6});
+            categoryScan=RenameCore.scan(groupInput,new AtomicBoolean(false),null);
+            category.createMissingCategories=false;
+            boolean badGroup=false;
+            try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
+            ok(badGroup,"existing-folders-only mode rejects missing category explicitly");
+            category.createMissingCategories=true;
+            category.filter="stray"; // no (...)
+            badGroup=false;
+            try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
+            ok(badGroup,"missing capture group rejected with actionable error");
+            category.filter="__([)__"; // invalid regex
+            badGroup=false;
+            try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
+            ok(badGroup,"invalid regex produces preview error before Save");
+            category.filter="__([A-Za-z]+)__";
+            category.preserveSubfolders=true;
+            categoryMoves=PresetCore.preview(groupInput,categoryScan,category);
+            ok(categoryMoves.stream().anyMatch(p->p.target.equals(
+                groupDest.resolve("mystery/2024/deep/stray__mystery__004.jpg"))),
+                "optional preservation of nested source structure inside category");
+            category.preserveSubfolders=false;
+            Files.write(groupInput.resolve("2025/another/file__..__005.jpg"),new byte[]{7});
+            category.filter="__([^_]+)__";
+            categoryScan=RenameCore.scan(groupInput,new AtomicBoolean(false),null);
+            badGroup=false;
+            try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
+            ok(badGroup,"unsafe category captured as .. is rejected");
+            Files.delete(groupInput.resolve("2025/another/file__..__005.jpg"));
+
+            // Two identically named files in different subfolders both map to Mag.
+            Files.write(groupInput.resolve("2024/deep/shared__mag__006.jpg"),new byte[]{1});
+            Files.write(groupInput.resolve("2025/another/shared__mag__006.jpg"),new byte[]{2});
+            category.filter="__([A-Za-z]+)__";
+            categoryScan=RenameCore.scan(groupInput,new AtomicBoolean(false),null);
+            categoryMoves=PresetCore.preview(groupInput,categoryScan,category);
+            groupPlan=PresetCore.plan(groupInput,categoryScan,categoryMoves);
+            ok(!groupPlan.okay(),"flattened duplicate category destination blocks Save");
+            eq(1,groupPlan.conflicts.size(),"collision grouped by actual destination");
+            int groupRenamed=PresetCore.numberConflicts(groupInput,categoryScan,categoryMoves);
+            eq(1,groupRenamed,"numbering fixes one of the collided category filenames");
+            groupPlan=PresetCore.plan(groupInput,categoryScan,categoryMoves);
+            ok(groupPlan.okay(),"category plan valid after user-approved numbering");
+            ok(categoryMoves.stream().anyMatch(p->p.target.getFileName().toString().equals(
+                "shared__mag__006 (2).jpg")),"numeric conflict suffix preserves extension");
+
+            // A destination nested inside the scanned source would create feedback loops.
+            category.destinationParent=groupInput.resolve("2024");
+            badGroup=false;
+            try{PresetCore.preview(groupInput,categoryScan,category);}catch(IOException expected){badGroup=true;}
+            ok(badGroup,"destination inside scanned source rejected");
+            category.destinationParent=groupDest;
+            category.filterFullPath=true;
+            category.filter="^(2024)/deep/";
+            categoryMoves=PresetCore.preview(groupInput,categoryScan,category);
+            ok(categoryMoves.stream().anyMatch(p->p.target.equals(
+                groupDest.resolve("2024/unmatched.jpg"))),"optional full-relative-path capture into folder");
+
         } finally {
             Files.walk(sandbox).sorted(Comparator.reverseOrder()).forEach(path->{try{Files.deleteIfExists(path);}catch(IOException ignored){}});
         }
