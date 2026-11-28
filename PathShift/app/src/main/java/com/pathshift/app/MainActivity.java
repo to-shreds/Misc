@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
     private EditText presetFolderInput, presetFilterInput, presetTextInput, presetReplacementInput,
         presetStartInput, presetDigitsInput;
     private Switch presetRecursiveSwitch, presetPreserveSwitch, presetIgnoreSwitch,
-        presetRegexSwitch, presetPathSwitch;
+        presetRegexSwitch, presetPathSwitch, presetCreateMissingSwitch;
     private List<RenameCore.Entry> snapshot = new ArrayList<>();
     private List<RenameCore.Candidate> candidates = new ArrayList<>();
     private RenameCore.Plan currentPlan;
@@ -391,6 +391,7 @@ public class MainActivity extends Activity {
     private String presetTitle(PresetCore.Kind kind) {
         switch(kind) {
             case MOVE_NEW: return "Move into a new folder";
+            case SORT_REGEX_GROUP: return "Sort by regex group";
             case SORT_EXTENSION: return "Sort by file extension";
             case PREFIX: return "Add a filename prefix";
             case SUFFIX: return "Add a filename suffix";
@@ -404,6 +405,7 @@ public class MainActivity extends Activity {
     private String presetDescription(PresetCore.Kind kind) {
         switch(kind) {
             case MOVE_NEW: return "Choose where to create a new folder. Move all files, or just matching names, while keeping the original filenames.";
+            case SORT_REGEX_GROUP: return "Search all nested folders, capture a category from each filename with (...), and move the file into that category folder under your chosen destination. Original filenames stay unchanged.";
             case SORT_EXTENSION: return "Choose a destination and create JPG, PNG, PDF, and other extension folders inside a new parent folder.";
             case PREFIX: return "Add text to the beginning of each filename.";
             case SUFFIX: return "Add text before the extension without changing the extension.";
@@ -430,7 +432,7 @@ public class MainActivity extends Activity {
         addModeTabs(body);
         body.addView(label("Quick actions",27,FG,true));
         body.addView(label("Choose an action, select the files and destination, then review everything before saving. No preset changes files until Save.",13,MUTED,false),spacing(dp(4),dp(14)));
-        PresetCore.Kind[] kinds=new PresetCore.Kind[]{PresetCore.Kind.MOVE_NEW,
+        PresetCore.Kind[] kinds=new PresetCore.Kind[]{PresetCore.Kind.SORT_REGEX_GROUP,PresetCore.Kind.MOVE_NEW,
             PresetCore.Kind.SORT_EXTENSION,PresetCore.Kind.PREFIX,PresetCore.Kind.SUFFIX,
             PresetCore.Kind.NUMBER,PresetCore.Kind.REPLACE_TEXT,
             PresetCore.Kind.LOWERCASE,PresetCore.Kind.CLEAN_SPACES};
@@ -456,6 +458,14 @@ public class MainActivity extends Activity {
         presetSettings.kind=kind;
         presetSettings.destinationParent=folder == null ? Environment.getExternalStorageDirectory().toPath() : folder.toPath();
         if(kind==PresetCore.Kind.MOVE_NEW) presetSettings.newFolder="New folder";
+        if(kind==PresetCore.Kind.SORT_REGEX_GROUP) {
+            presetSettings.recursive=true;
+            presetSettings.preserveSubfolders=false;
+            presetSettings.filterRegex=true;
+            presetSettings.ignoreCase=true;
+            File parent=folder==null?null:folder.getParentFile();
+            if(parent!=null && parent.isDirectory()) presetSettings.destinationParent=parent.toPath();
+        }
         if(kind==PresetCore.Kind.SORT_EXTENSION) presetSettings.newFolder="Sorted by type";
         if(kind==PresetCore.Kind.NUMBER) {presetSettings.startNumber=1;presetSettings.numberDigits=3;}
         showPresetEditor();
@@ -475,6 +485,7 @@ public class MainActivity extends Activity {
         if (presetIgnoreSwitch!=null) presetSettings.ignoreCase=presetIgnoreSwitch.isChecked();
         if (presetRegexSwitch!=null) presetSettings.filterRegex=presetRegexSwitch.isChecked();
         if (presetPathSwitch!=null) presetSettings.filterFullPath=presetPathSwitch.isChecked();
+        if (presetCreateMissingSwitch!=null) presetSettings.createMissingCategories=presetCreateMissingSwitch.isChecked();
     }
     private PresetCore.Settings copyPresetSettings() {
         PresetCore.Settings s=new PresetCore.Settings();
@@ -486,6 +497,7 @@ public class MainActivity extends Activity {
         s.filter=presetSettings.filter;s.text=presetSettings.text;
         s.replacement=presetSettings.replacement;s.startNumber=presetSettings.startNumber;
         s.numberDigits=presetSettings.numberDigits;
+        s.createMissingCategories=presetSettings.createMissingCategories;
         return s;
     }
     private void showPresetEditor() {
@@ -495,7 +507,7 @@ public class MainActivity extends Activity {
         presetFolderInput=null;presetFilterInput=null;presetTextInput=null;
         presetReplacementInput=null;presetStartInput=null;presetDigitsInput=null;
         presetRecursiveSwitch=null;presetPreserveSwitch=null;presetIgnoreSwitch=null;
-        presetRegexSwitch=null;presetPathSwitch=null;
+        presetRegexSwitch=null;presetPathSwitch=null;presetCreateMissingSwitch=null;
         rootView=vertical();rootView.setBackgroundColor(BG);
         displayRoot(0,0,0,0);
         ScrollView scroll=new ScrollView(this);
@@ -522,10 +534,13 @@ public class MainActivity extends Activity {
             presetSnapshot=new ArrayList<>();presetProposals=new ArrayList<>();presetPlan=null;
             updateFolderStatus();
         }));
-        if(presetKind==PresetCore.Kind.MOVE_NEW || presetKind==PresetCore.Kind.SORT_EXTENSION) {
+        if(presetKind==PresetCore.Kind.MOVE_NEW || presetKind==PresetCore.Kind.SORT_EXTENSION
+                || presetKind==PresetCore.Kind.SORT_REGEX_GROUP) {
+            boolean categorySort=presetKind==PresetCore.Kind.SORT_REGEX_GROUP;
             LinearLayout destination=card();body.addView(destination,spacing(0,dp(13)));
             LinearLayout pick=horizontal();
-            pick.addView(label("CREATE NEW FOLDER INSIDE",12,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
+            pick.addView(label(categorySort ? "DESTINATION PARENT FOLDER" : "CREATE NEW FOLDER INSIDE",
+                12,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
             Button choose=smallButton("Choose folder",false);
             pick.addView(choose);destination.addView(pick);
             presetDestinationLabel=label(presetSettings.destinationParent.toString(),13,FG,false);
@@ -535,17 +550,28 @@ public class MainActivity extends Activity {
                 presetSettings.destinationParent=selected.toPath();
                 presetDestinationLabel.setText(selected.getAbsolutePath());
             }));
-            destination.addView(label("NEW FOLDER NAME",12,MUTED,true));
-            presetFolderInput=edit(presetSettings.newFolder,"e.g. Mag or Collected");
-            destination.addView(presetFolderInput,spacing(dp(5),dp(5)));
-            destination.addView(label("The new folder is created only when Save succeeds. Its name must not already exist at the destination.",11,MUTED,false));
-            body.addView(label("OPTIONAL: ONLY INCLUDE FILES MATCHING",12,MUTED,true),spacing(dp(11),0));
-            presetFilterInput=edit(presetSettings.filter,"Leave empty to include every file");
-            body.addView(presetFilterInput,spacing(dp(5),dp(7)));
-            LinearLayout filterToggles=card();body.addView(filterToggles);
-            presetRegexSwitch=createToggle(filterToggles,"Use regex for the filter",presetSettings.filterRegex);
-            presetIgnoreSwitch=createToggle(filterToggles,"Ignore case",presetSettings.ignoreCase);
-            presetPathSwitch=createToggle(filterToggles,"Match full relative path",presetSettings.filterFullPath);
+            if(categorySort) {
+                destination.addView(label("CATEGORY REGEX  •  $1 NAMES THE FOLDER",12,MUTED,true),spacing(dp(6),0));
+                presetFilterInput=edit(presetSettings.filter,"e.g. __(mag|sun)__ or __([A-Za-z]+)__");
+                destination.addView(presetFilterInput,spacing(dp(6),dp(8)));
+                destination.addView(label("Example: photo__mag__001.jpg → Mag/photo__mag__001.jpg if Mag exists in your chosen destination. Anything in (...) becomes $1. Unmatched files stay where they are.",12,MUTED,false));
+                LinearLayout categoryOptions=card();body.addView(categoryOptions,spacing(dp(11),0));
+                presetIgnoreSwitch=createToggle(categoryOptions,"Ignore case (also reuse Mag for mag)",presetSettings.ignoreCase);
+                presetPathSwitch=createToggle(categoryOptions,"Match full relative path instead of filename",presetSettings.filterFullPath);
+                presetCreateMissingSwitch=createToggle(categoryOptions,"Create missing category folders on Save",presetSettings.createMissingCategories);
+            } else {
+                destination.addView(label("NEW FOLDER NAME",12,MUTED,true));
+                presetFolderInput=edit(presetSettings.newFolder,"e.g. Mag or Collected");
+                destination.addView(presetFolderInput,spacing(dp(5),dp(5)));
+                destination.addView(label("The new folder is created only when Save succeeds. Its name must not already exist at the destination.",11,MUTED,false));
+                body.addView(label("OPTIONAL: ONLY INCLUDE FILES MATCHING",12,MUTED,true),spacing(dp(11),0));
+                presetFilterInput=edit(presetSettings.filter,"Leave empty to include every file");
+                body.addView(presetFilterInput,spacing(dp(5),dp(7)));
+                LinearLayout filterToggles=card();body.addView(filterToggles);
+                presetRegexSwitch=createToggle(filterToggles,"Use regex for the filter",presetSettings.filterRegex);
+                presetIgnoreSwitch=createToggle(filterToggles,"Ignore case",presetSettings.ignoreCase);
+                presetPathSwitch=createToggle(filterToggles,"Match full relative path",presetSettings.filterFullPath);
+            }
         } else if(presetKind==PresetCore.Kind.PREFIX || presetKind==PresetCore.Kind.SUFFIX) {
             body.addView(label(presetKind==PresetCore.Kind.PREFIX ? "TEXT TO ADD BEFORE NAME" : "TEXT TO ADD BEFORE EXTENSION",12,MUTED,true));
             presetTextInput=edit(presetSettings.text,"e.g. Edited_");
@@ -572,9 +598,11 @@ public class MainActivity extends Activity {
         }
         LinearLayout flags=card();body.addView(flags,spacing(dp(14),dp(10)));
         presetRecursiveSwitch=createToggle(flags,"Include files in subfolders",presetSettings.recursive);
-        if(presetKind==PresetCore.Kind.MOVE_NEW || presetKind==PresetCore.Kind.SORT_EXTENSION) {
+        if(presetKind==PresetCore.Kind.MOVE_NEW || presetKind==PresetCore.Kind.SORT_EXTENSION || presetKind==PresetCore.Kind.SORT_REGEX_GROUP) {
             presetPreserveSwitch=createToggle(flags,"Keep original subfolder structure",presetSettings.preserveSubfolders);
-            flags.addView(label("If you flatten files from subfolders, same-named files may collide. You can number duplicates in the preview.",11,MUTED,false));
+            flags.addView(label(presetKind==PresetCore.Kind.SORT_REGEX_GROUP
+                ? "Off by default: files from any nested source folder go directly into the matched category folder. Existing filenames are kept. Collisions are blocked until resolved."
+                : "If you flatten files from subfolders, same-named files may collide. You can number duplicates in the preview.",11,MUTED,false));
         }
         body.addView(label("Presets only change files, not entire folder names. Use Rename for changing folders themselves.",12,MUTED,false));
         LinearLayout footer=horizontal();footer.setPadding(dp(20),dp(6),dp(20),dp(14));
@@ -692,7 +720,17 @@ public class MainActivity extends Activity {
     private void displayPresetPlan() {
         if(presetPlan==null || presetSummary==null)return;
         int selected=presetPlan.moves.size();
-        presetSummary.setText(presetSnapshot.size()+" paths checked · " + presetProposals.size()
+        if(presetKind==PresetCore.Kind.SORT_REGEX_GROUP && presetSettings.destinationParent!=null) {
+            java.util.Set<String> groups=new java.util.HashSet<>();
+            Path categoryRoot=presetSettings.destinationParent.toAbsolutePath().normalize();
+            for(PresetCore.Proposal p:presetProposals) {
+                if(p.target.startsWith(categoryRoot) && p.target.getNameCount()>categoryRoot.getNameCount())
+                    groups.add(categoryRoot.relativize(p.target).getName(0).toString().toLowerCase(java.util.Locale.ROOT));
+            }
+            int fileCount=0;for(RenameCore.Entry entry:presetSnapshot)if(!entry.directory)fileCount++;
+            presetSummary.setText(presetProposals.size()+" matched · "+(fileCount-presetProposals.size())
+                +" unmatched or outside scope · "+groups.size()+" category folders · "+selected+" selected");
+        } else presetSummary.setText(presetSnapshot.size()+" paths checked · " + presetProposals.size()
             +" proposed · "+selected+" selected");
         int groups=presetPlan.conflicts.size();
         if(presetPlan.totalErrors>0) {
@@ -701,7 +739,10 @@ public class MainActivity extends Activity {
                 +presetPlan.totalErrors+" blocked item(s). No files will be overwritten. "
                 +"Edit, deselect or number conflicts before saving.\n"
                 +(presetPlan.issues.isEmpty()?"":presetPlan.issues.get(0)));
-        }else if(selected==0){presetProblem.setTextColor(MUTED);presetProblem.setText("No changes selected. Adjust settings or choose files.");}
+        }else if(selected==0){presetProblem.setTextColor(MUTED);presetProblem.setText(
+            presetKind==PresetCore.Kind.SORT_REGEX_GROUP && presetProposals.isEmpty()
+            ? "No matching files. Adjust the category regex or source folder. Nothing will move."
+            : "No changes selected. Adjust settings or choose files.");}
         else {presetProblem.setTextColor(ACCENT);presetProblem.setText("All selected destinations are available. Files will move only after Save.");}
         presetCollisionsButton.setVisibility(groups>0?View.VISIBLE:View.GONE);
         presetFixButton.setVisibility(presetPlan.totalErrors>0?View.VISIBLE:View.GONE);

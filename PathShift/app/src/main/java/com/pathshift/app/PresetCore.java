@@ -2,6 +2,7 @@ package com.pathshift.app;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.DirectoryStream;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,7 +20,7 @@ import java.util.regex.Pattern;
 public final class PresetCore {
     private PresetCore() {}
     public enum Kind {
-        MOVE_NEW, SORT_EXTENSION, PREFIX, SUFFIX, NUMBER, REPLACE_TEXT, LOWERCASE, CLEAN_SPACES
+        MOVE_NEW, SORT_EXTENSION, SORT_REGEX_GROUP, PREFIX, SUFFIX, NUMBER, REPLACE_TEXT, LOWERCASE, CLEAN_SPACES
     }
     public static class Settings {
         public Kind kind = Kind.MOVE_NEW;
@@ -27,6 +28,7 @@ public final class PresetCore {
         public String newFolder = "Collected";
         public boolean recursive = false;
         public boolean preserveSubfolders = true;
+        public boolean createMissingCategories = true;
         public boolean ignoreCase = true;
         public boolean filterRegex = false;
         public boolean filterFullPath = false;
@@ -63,6 +65,7 @@ public final class PresetCore {
 
     public static List<Proposal> preview(Path root, List<RenameCore.Entry> entries, Settings s) throws IOException {
         if (root == null || !Files.isDirectory(root)) throw new IOException("Choose an accessible working folder.");
+        final Path base = root.toAbsolutePath().normalize();
         Path destination = null;
         if (s.kind == Kind.MOVE_NEW || s.kind == Kind.SORT_EXTENSION) {
             if (s.destinationParent == null || !Files.isDirectory(s.destinationParent))
@@ -75,15 +78,49 @@ public final class PresetCore {
                 throw new IOException("The destination is on another storage volume. PathShift moves filenames without copying file contents, so choose a folder on the same storage volume.");
             if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException("A folder named '" + s.newFolder + "' already exists here. Choose a new name.");
+        } else if (s.kind == Kind.SORT_REGEX_GROUP) {
+            if (s.destinationParent == null || !Files.isDirectory(s.destinationParent))
+                throw new IOException("Choose the destination parent folder (for example, Folder B).");
+            destination = s.destinationParent.toAbsolutePath().normalize();
+            if (destination.startsWith(base))
+                throw new IOException("The destination must be outside the source folder, so sorted files are not scanned again.");
+            if (!sameVolume(base, destination))
+                throw new IOException("Source and destination must be on the same storage volume. Choose another destination.");
+            if (s.filter.trim().isEmpty())
+                throw new IOException("Enter a regex that captures the category with (...), for example __(mag|sun)__.");
         }
         if (s.kind == Kind.REPLACE_TEXT && s.text.isEmpty())
             throw new IOException("Enter the text to replace.");
         if (s.kind == Kind.NUMBER && (s.startNumber < 0 || s.numberDigits < 1 || s.numberDigits > 8))
             throw new IOException("Numbering requires a nonnegative start and 1 to 8 digits.");
         Pattern filter = null;
-        if (!s.filter.isEmpty()) filter = Pattern.compile(s.filterRegex ? s.filter : Pattern.quote(s.filter),
-            s.ignoreCase ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0);
-        final Path base = root.toAbsolutePath().normalize();
+        if (!s.filter.isEmpty()) {
+            try {
+                filter = Pattern.compile(s.kind == Kind.SORT_REGEX_GROUP || s.filterRegex ? s.filter : Pattern.quote(s.filter),
+                    s.ignoreCase ? Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE : 0);
+            } catch (java.util.regex.PatternSyntaxException badRegex) {
+                throw new IOException("Invalid category regex: " + badRegex.getDescription()
+                    + " (position " + badRegex.getIndex() + ").", badRegex);
+            }
+        }
+        if (s.kind == Kind.SORT_REGEX_GROUP && (filter == null || filter.matcher("").groupCount() < 1))
+            throw new IOException("The category regex needs a capture group (...). The first group, $1, names the destination folder.");
+        // Recognize existing category folders without opening file contents. Use their real
+        // spelling (Mag vs mag) and avoid separate folders for differently cased captures.
+        Map<String, Path> categoryFolders = new HashMap<>();
+        if (s.kind == Kind.SORT_REGEX_GROUP) {
+            try (DirectoryStream<Path> existing = Files.newDirectoryStream(destination)) {
+                for (Path child : existing) {
+                    if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) continue;
+                    String label = child.getFileName().toString();
+                    String key = s.ignoreCase ? label.toLowerCase(Locale.ROOT) : label;
+                    Path previous = categoryFolders.putIfAbsent(key, child);
+                    if (previous != null && !previous.equals(child))
+                        throw new IOException("Two existing destination folders differ only by case: "
+                            + previous + " and " + child + ". Choose a different destination parent.");
+                }
+            }
+        }
         List<Proposal> results = new ArrayList<>();
         int ordinal = s.startNumber;
         for (RenameCore.Entry entry : entries) {
@@ -91,12 +128,40 @@ public final class PresetCore {
             if (!s.recursive && entry.path.indexOf('/') >= 0) continue;
             String filename = RenameCore.name(entry.path);
             String matchInput = s.filterFullPath ? entry.path : filename;
-            if (filter != null && !filter.matcher(matchInput).find()) continue;
+            Matcher categoryMatch = filter == null ? null : filter.matcher(matchInput);
+            if (categoryMatch != null && !categoryMatch.find()) continue;
             Path source = base.resolve(entry.path);
             Path target;
             switch (s.kind) {
                 case MOVE_NEW:
                     target = destination.resolve(s.recursive && s.preserveSubfolders ? entry.path : filename);
+                    break;
+                case SORT_REGEX_GROUP:
+                    String category = categoryMatch.group(1);
+                    if (category == null || category.isEmpty())
+                        throw new IOException("No category was captured for " + entry.path
+                            + ". Adjust the (...) capture group in the regex.");
+                    String problem = RenameCore.validateRelative(category);
+                    if (category.indexOf('/') >= 0 || category.indexOf('\\') >= 0 || problem != null)
+                        throw new IOException("The $1 category captured from " + entry.path
+                            + " is not a valid single folder name: \"" + category + "\". "
+                            + (problem == null ? "Categories cannot contain / or \\." : problem));
+                    String categoryKey = s.ignoreCase ? category.toLowerCase(Locale.ROOT) : category;
+                    Path categoryFolder = categoryFolders.get(categoryKey);
+                    if (categoryFolder == null) {
+                        categoryFolder = destination.resolve(category);
+                        if (!s.createMissingCategories)
+                            throw new IOException("No existing category folder named \"" + category
+                                + "\" under " + destination
+                                + ". Turn on Create missing category folders, or change the regex.");
+                        categoryFolders.put(categoryKey, categoryFolder);
+                    }
+                    if (categoryFolder.startsWith(base))
+                        throw new IOException("Category " + category + " would move files back inside the source folder.");
+                    if (Files.exists(categoryFolder, LinkOption.NOFOLLOW_LINKS)
+                            && !Files.isDirectory(categoryFolder, LinkOption.NOFOLLOW_LINKS))
+                        throw new IOException("The category destination is a file, not a folder: " + categoryFolder);
+                    target = categoryFolder.resolve(s.recursive && s.preserveSubfolders ? entry.path : filename);
                     break;
                 case SORT_EXTENSION:
                     String ext = extension(filename);
