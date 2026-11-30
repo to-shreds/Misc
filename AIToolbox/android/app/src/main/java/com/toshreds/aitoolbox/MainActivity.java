@@ -55,6 +55,7 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(16,23,36));
         getWindow().setNavigationBarColor(Color.rgb(16,23,36));
         web = new WebView(this);
+        web.setWebChromeClient(new WebChromeClient());
         setContentView(web);
         web.setBackgroundColor(Color.rgb(16,23,36));
         web.setOnApplyWindowInsetsListener((v,insets)-> {
@@ -366,7 +367,7 @@ public final class MainActivity extends Activity {
     }
     private static String safeName(String name){
         String n=name.replaceAll("[^\\p{L}\\p{N}._ -]","_").replaceAll("^\\.+","");
-        return n.isBlank()?"output":n.substring(0,Math.min(n.length(),120));
+        return n.trim().isEmpty()?"output":n.substring(0,Math.min(n.length(),120));
     }
     private static void copy(InputStream in,OutputStream out,long limit)throws IOException{
         byte[] b=new byte[65536];int n;long total=0;
@@ -402,13 +403,13 @@ public final class MainActivity extends Activity {
             int code=c.getResponseCode();if(code!=200)throw new IOException("Download HTTP "+code+". Refresh result link.");
             String mime=c.getContentType();if(mime==null)mime="application/octet-stream";mime=mime.split(";")[0].trim();
             if(mime.equals("text/html")||mime.equals("application/xhtml+xml"))throw new IOException("Unexpected HTML instead of generated file");
-            if(name.isBlank())name=Uri.parse(url).getLastPathSegment();if(name==null||name.isBlank())name="output";
+            if(name.trim().isEmpty())name=Uri.parse(url).getLastPathSegment();if(name==null||name.trim().isEmpty())name="output";
             final String f=name;
             return save(f,mime,out->{try(InputStream in=c.getInputStream()){copy(in,out,1024L*1024*1024);}});
         }finally{c.disconnect();}
     }
     private static String safeError(Exception e){
-        String s=e.getMessage();return s==null||s.isBlank()?"Operation failed":s.substring(0,Math.min(s.length(),1800));
+        String s=e.getMessage();return s==null||s.trim().isEmpty()?"Operation failed":s.substring(0,Math.min(s.length(),1800));
     }
     @Override protected void onDestroy(){super.onDestroy();io.shutdownNow();if(web!=null){web.destroy();}}
 }
