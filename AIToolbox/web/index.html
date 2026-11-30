@@ -133,12 +133,13 @@ function resultText(r,category){
   return JSON.stringify(v,null,2)
 }
 function setRecord(job,raw){
+  if(raw?.localFile){jobUpdate(job,{status:"SUCCESS",savedFile:raw.localFile,response:raw,error:undefined});return}
   const r=raw?.aiRecord;
   if(!r){jobUpdate(job,{status:"UNKNOWN",error:"No record was returned. Do not resubmit automatically.",response:raw});return}
   const s=String(r.status||"UNKNOWN").toUpperCase(),status=s==="FAILED"?"FAILURE":s;
-  const update={recordId:r.uuid||job.recordId,status,response:raw,urls:objectURLs(r),credit:typeof r.metadata?.credit==="number"?r.metadata.credit:undefined,usedCredit:r.teamUser?.usedCredit,creditLimit:r.teamUser?.creditLimit,output:resultText(r,job.category)};
+  const update={recordId:r.uuid||job.recordId,status,response:raw,error:undefined,urls:objectURLs(r),credit:typeof r.metadata?.credit==="number"?r.metadata.credit:undefined,usedCredit:r.teamUser?.usedCredit,creditLimit:r.teamUser?.creditLimit,output:resultText(r,job.category)};
   if(status==="FAILURE")update.error=apiFailure(r);
-  if(status==="SUCCESS"&&!update.output&&!update.urls.length)update.error="The provider did not return a downloadable URL. Refresh this record.";
+  if(status==="SUCCESS"&&!update.output&&!update.urls.length)update.error="No downloadable URL was returned yet. Refresh this record.";
   jobUpdate(job,update)
 }
 async function pollJob(job,limit=180000){
@@ -168,6 +169,7 @@ function renderResult(job,target){
   target.replaceChildren();
   target.append(el("div",{class:"row"},[el("h2",{class:"grow",text:job.title}),el("span",{class:"badge",text:statusText(job)})]));
   if(job.model)target.append(el("p",{class:"hint",text:job.model}));
+  if(Number.isFinite(job.usedCredit)&&Number.isFinite(job.creditLimit))target.append(el("p",{class:"metric",text:"Account usage reported by provider: "+job.usedCredit.toLocaleString()+" / "+job.creditLimit.toLocaleString()+" credits"}));
   if(job.credit!==undefined)target.append(el("p",{class:"metric",text:"Reported credits: "+job.credit.toLocaleString()}));
   if(job.usage)target.append(el("p",{class:"metric",text:"Tokens: "+(job.usage.prompt_tokens??"?")+" input / "+(job.usage.completion_tokens??"?")+" output (reasoning included)"}));
   if(job.error)target.append(el("p",{class:job.status==="FAILURE"?"error":"hint",text:job.error}));
@@ -184,6 +186,7 @@ function renderResult(job,target){
     const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{msg.textContent="Saved to "+await download(url,job,i)}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
     target.append(b,msg)
   });
+  if(job.savedFile)target.append(note("Saved to "+job.savedFile.folder+"/"+job.savedFile.name));
   if((job.urls||[]).length>1){const b=button("Download all",async()=>{b.disabled=true;try{for(let i=0;i<job.urls.length;i++)await download(job.urls[i],job,i);alert("Saved all available results to Download/AI Toolbox")}catch(e){alert(e.message)}finally{b.disabled=false}});target.append(b)}
   if(job.recordId){const b=button("Refresh result / links",async()=>{b.disabled=true;await pollJob(job,1000);renderResult(job,target)},"small");target.append(el("div",{class:"toolbar"},[b,button("Copy result ID",()=>bridge("copy",{text:job.recordId}),"small")]))}
   if(job.response){const raw=JSON.stringify(job.response,null,2);target.append(el("details",{},[el("summary",{text:"Raw API response"}),el("pre",{text:raw}),button("Save JSON",async()=>{try{alert("Saved to "+await saveText(raw,"response-"+Date.now()+".json"))}catch(e){alert(e.message)}},"small")]))}
@@ -218,16 +221,52 @@ const gptImageFields=(m,edit=false)=>[...(edit?[F("imageUrl","Source image","ima
 const imageGenModels=["gpt-image-2.5-flare","gpt-image-2.5-sunburst","gpt-image-2","meta/muse-image","black-forest-labs/flux-schnell"];
 const cloneModels=["eleven_flash_v2_5","eleven_turbo_v2_5","eleven_multilingual_v2"];
 const langFormats=["mp3_44100_128","mp3_44100_64","mp3_44100_96","mp3_44100_192","mp3_22050_32","pcm_16000","pcm_22050","pcm_24000","pcm_44100"];
+
+const promptField=()=>A("prompt","Describe the desired output");
+const seedField=(k="seed",max=4294967295)=>N(k,"Seed (optional)","",0,max);
+const negativeField=(k="negativePrompt")=>A(k,"What to avoid","","",false);
+const gpt1Fields=m=>[promptField(),S("size","Dimensions",["1024x1024","1024x1536","1536x1024"],"1024x1024"),S("quality","Quality",["low","medium","high"],"medium"),N("n","Number of outputs",1,1,10),...(m==="gpt-image-1"?[S("style","Style",["vivid","natural"],"vivid")]:[]),S("background","Background",["opaque","transparent","auto"],"opaque"),S("output_format","File format",fmt,"png"),N("output_compression","Compression (JPEG/WebP only)","",0,100)];
+const magicFields=()=>[promptField(),S("mode","Speed / cost",["fast","relax"],"relax"),negativeField(),N("aspect_width","Aspect width",1,1,7),N("aspect_height","Aspect height",1,1,7),B("isNiji6","Anime style",false),N("stylize","Stylization",100,0,1000),N("chaos","Chaos",0,0,100),N("weird","Experimental aesthetic",0,0,3000),N("image_weight","Reference weight",1,.5,2,.1),seedField(),B("tile","Seamless tile",false),F("character_reference","Character reference","image/*",false),F("style_reference","Style reference","image/*",false),B("maintainModeration","Content moderation",true)];
+const stableFields=m=>{const p=m==="stable-image"?"stable_image_core_":"stable_image_ultra_";return [promptField(),negativeField(),S(p+"aspect_ratio","Aspect ratio",["1:1","16:9","21:9","2:3","3:2","4:5","5:4","9:16","9:21"],"1:1"),seedField(p+"seed"),T(p+"style_preset","Style preset (optional)"),S(p+"output_format","File format",fmt,"png"),...(m==="stable-image-ultra"?[F(p+"image","Reference image","image/*",false),N(p+"strength","Reference strength (with image only)","",0,1,.05)]:[])]};
+const imageMore={
+ "gpt-image-1":gpt1Fields,"gpt-image-1-mini":gpt1Fields,
+ "magic-art":magicFields,"magic-art_6_1":magicFields,"magic-art_7_0":magicFields,
+ "dzine":()=>[promptField(),T("style_code","Style code","","See model documentation for styles.",true),S("style_base_model","Base model",["S","X"],"S"),S("quality","Quality",["STANDARD","HIGH"],"STANDARD"),N("n","Outputs",1,1,4),S("output_format","Format",["webp","jpeg"],"webp"),T("size","Dimensions","1024x1024"),N("style_intensity","Style intensity",0,0,1,.1),seedField("seed",2147483647),B("face_match","Face matching",false)],
+ "ideogram-3":()=>[promptField(),N("num_images","Outputs",1,1,8),S("rendering_speed","Quality / speed",["FLASH","TURBO","DEFAULT","QUALITY"],"DEFAULT"),B("transparent","Transparent background",false),T("aspect_ratio","Aspect ratio (e.g. 1x1)","1x1","Leave blank to supply exact resolution instead."),T("resolution","Exact resolution (optional)"),S("magic_prompt","Prompt enhancement",["AUTO","ON","OFF"],"AUTO"),S("style_type","Style",["","AUTO","GENERAL","REALISTIC","DESIGN","FICTION"],""),T("style_preset","Style preset (optional)"),F("style_reference_images","Style reference images","image/*",false,true),F("character_reference_images","Character reference images","image/*",false,true)],
+ "ideogram-4":()=>[promptField(),S("rendering_speed","Quality / speed",["TURBO","DEFAULT","QUALITY"],"DEFAULT"),B("transparent","Transparent background",false),T("resolution","Resolution (opaque only)","1024x1024"),T("aspect_ratio","Aspect ratio (transparent only)"),S("output_resolution","Resolution tier (transparent only)",["","1K","2K","4K","8K"],"")],
+ "6b645e3a-d64f-4341-a6d8-7a3690fbf042":()=>[promptField(),T("size","Dimensions","1024x1024","",true),N("n","Outputs",1,1,4),negativeField(),N("leonardo_guidance_scale","Guidance scale",7,1,20),N("leonardo_num_inference_steps","Inference steps",15,10,60),seedField("leonardo_seed",9999999998),B("leonardo_tilling","Tile",false)],
+ "stable-diffusion-xl-1024-v1-0":()=>[promptField(),N("samples","Outputs",1,1,10),T("size","Dimensions","1024x1024","",true),N("cfg_scale","Guidance scale",7,0,35,.5),N("steps","Inference steps",30,10,50),N("seed","Seed",0,0,4294967295),T("clip_guidance_preset","CLIP guidance preset","NONE"),T("sampler","Sampler (optional)"),T("style_preset","Style preset (optional)")],
+ "stable-image":stableFields,"stable-image-ultra":stableFields,
+ "sd3.5-large":()=>[promptField(),negativeField(),S("aspect_ratio","Aspect ratio",aspect,"1:1"),S("output_format","Format",fmt,"png"),seedField(),F("image","Reference image","image/*",false)],
+ "gemini-2.5-flash-image":()=>[promptField()],
+ "gemini-3-pro-image-preview":()=>[promptField(),S("imageSize","Resolution tier",["1K","2K","4K"],"1K"),N("temperature","Temperature",1,0,2,.05),N("topP","Top P",.95,0,1,.05)],
+ "gemini-3.1-flash-image-preview":()=>[promptField(),S("imageSize","Resolution tier",["512","1K","2K","4K"],"1K"),S("aspectRatio","Aspect ratio",["","1:1","1:4","1:8","2:3","3:2","3:4","4:1","4:3","4:5","5:4","8:1","9:16","16:9","21:9"],""),N("temperature","Temperature",1,0,2,.05),N("topP","Top P",.95,0,1,.05)],
+ "grok-2-image-1212":()=>[promptField(),N("n","Outputs",1,1,4),S("size","Dimensions",["1024x1024","1024x768","768x1024","512x512"],"1024x1024")],
+ "recraft":()=>[promptField(),S("task_type","Recraft version",["recraftv4","recraftv4_vector","recraftv4_pro","recraftv4_pro_vector","recraftv3","recraftv2"],"recraftv4"),T("style","Style (V2/V3)"),T("substyle","Substyle (V2/V3)"),T("size","Dimensions","1024x1024"),N("n","Outputs",1,1,4),negativeField("negative_prompt")]
+};
+for(const m of ["sd3.5-large-turbo","sd3.5-medium","sd3.5-flash"])imageMore[m]=imageMore["sd3.5-large"];
+const imageMoreLabels={"6b645e3a-d64f-4341-a6d8-7a3690fbf042":"Leonardo Phoenix"};
+const voiceFields=()=>[S("model_id","ElevenLabs model",cloneModels,"eleven_multilingual_v2"),N("voice_settings.stability","Stability",.5,0,1,.05),N("voice_settings.similarity_boost","Similarity",.5,0,1,.05),N("voice_settings.style","Style exaggeration",0,0,1,.05),B("voice_settings.use_speaker_boost","Speaker boost",true),S("output_format","Audio format",["mp3_44100_128","mp3_22050_32","mp3_44100_192","mp3_44100_32","mp3_44100_64","mp3_44100_96"],"mp3_44100_128"),N("optimize_streaming_latency","Latency optimization",0,0,4),T("language_code","Language code","en")];
+const heygenVoices=["nadine","tabitha","bram","gareth","noelle","meredith","sabrina","lucian","weston","vincent"];
+const ttsMore={
+ "google-tts":()=>[A("text","Text to speak"),T("languageCode","Language code","en-US","BCP-47 code.",true),T("name","Voice name","en-US-Standard-A","Choose a supported Google voice name.",true),S("ssmlGender","Gender",["","FEMALE","MALE","NEUTRAL"],""),N("speakingRate","Speed",1,.25,4,.05),N("pitch","Pitch",0,-20,20,.5),N("volumeGainDb","Gain (dB)",0,-96,16,.5),S("audioEncoding","Encoding",["MP3","LINEAR16","OGG_OPUS"],"MP3")],
+ "elevenlabs-tts":()=>[A("text","Text to speak"),T("voice_id","ElevenLabs voice ID","Xb7hH8MSUJpSbSDYk0k2","Use the voice ID in the official catalog.",true),...voiceFields()],
+ "qwen3-tts-flash":()=>[A("text","Text to speak","","Maximum 600 characters."),T("voice","Voice ID","","See documented voice choices.",true),T("language_type","Language","Auto")],
+ "gemini-3.8-flash-tts":()=>[A("text","Text to speak","","Maximum 5,000 characters. Supports vocal tags."),T("voice","Voice ID","","See documented voice choices.",true),T("style","Delivery direction","","Up to 200 characters, e.g. calmly, emphasizing key words.")],
+ "heygen/heygen-voice-1-turbo":()=>[A("text","Text to speak"),S("voice","Voice",heygenVoices,"nadine")],
+ "heygen/heygen-voice-1":()=>[A("text","Text to speak"),S("voice","Voice",heygenVoices,"nadine")],
+ "bytedance-seed/seed-audio-1-0":()=>[A("text","Text to speak"),F("audioUrl","Optional voice sample","audio/*",false)]
+};
 const catalog=[
  {id:"chat",name:"AI chat",group:"Text & documents",glyph:"✦",desc:"Conversation, writing, analysis, coding",category:"text"},
  {id:"nativechat",name:"Analyze files & web",group:"Text & documents",glyph:"▤",desc:"PDFs, images, YouTube links and web search",category:"text"},
- {id:"generate",name:"Generate images",group:"Images",glyph:"▧",desc:"Create images from descriptions",category:"image",type:"IMAGE_GENERATOR",models:imageGenModels,doc:ROOT+"ai-for-image/image-generator/image-generator-tag",schema:m=>m.startsWith("gpt-image")?gptImageFields(m):m==="meta/muse-image"?[A("prompt","Describe the image")]:[A("prompt","Describe the image"),S("aspect_ratio","Aspect ratio",aspect,"1:1"),N("output_quality","Output quality",80,0,100),N("num_inference_steps","Inference steps",4,1,4),S("megapixels","Megapixels",["0.25","1"],"1"),B("go_fast","Fast generation",true),N("seed","Seed (optional)","",0,4294967295)]},
+ {id:"generate",name:"Generate images",group:"Images",glyph:"▧",desc:"Create images from descriptions",category:"image",type:"IMAGE_GENERATOR",models:[...imageGenModels,...Object.keys(imageMore)],labels:imageMoreLabels,doc:ROOT+"ai-for-image/image-generator/image-generator-tag",schema:m=>imageMore[m]?imageMore[m](m):m.startsWith("gpt-image")?gptImageFields(m):m==="meta/muse-image"?[A("prompt","Describe the image")]:[A("prompt","Describe the image"),S("aspect_ratio","Aspect ratio",aspect,"1:1"),N("output_quality","Output quality",80,0,100),N("num_inference_steps","Inference steps",4,1,4),S("megapixels","Megapixels",["0.25","1"],"1"),B("go_fast","Fast generation",true),N("seed","Seed (optional)","",0,4294967295)]},
  {id:"edit",name:"Edit & restore images",group:"Images",glyph:"✎",desc:"Retouch, remove objects or change a photo",category:"image",type:"IMAGE_EDITOR",models:["gpt-image-2"],schema:m=>gptImageFields(m,true),doc:ROOT+"ai-for-image/image-text-editor/image-text-editor-tag"},
  {id:"upscale",name:"Upscale image",group:"Images",glyph:"↗",desc:"Increase resolution and enhance details",category:"image",type:"IMAGE_UPSCALER",models:["stable-image"],schema:()=>[F("imageUrl","Image","image/*"),S("output_format","File format",fmt,"png")],doc:ROOT+"ai-for-image/image-upscaler/image-upscaler-tag"},
  {id:"removebg",name:"Remove background",group:"Images",glyph:"◐",desc:"Isolate a subject",category:"image",type:"BACKGROUND_REMOVER",models:["clipdrop"],schema:()=>[F("imageUrl","Image","image/*")],doc:ROOT+"ai-for-image/background-remover/background-remover-tag"},
  {id:"replacebg",name:"Replace background",group:"Images",glyph:"▨",desc:"Describe a different background",category:"image",type:"BACKGROUND_REPLACER",models:["gpt-image-2"],schema:()=>[F("imageUrl","Image","image/*"),A("prompt","Describe the background"),T("size","Dimensions","1024x1024","Both dimensions divisible by 16.",true),S("quality","Quality",["low","medium","high"],"medium"),S("background","Background",["auto","opaque"],"auto")]},
  {id:"faceswap",name:"Face swap",group:"Images",glyph:"◎",desc:"Transfer a face between permitted images",category:"image",type:"FACE_SWAPPER",models:["dzine"],schema:()=>[F("targetImageUrl","Source face (identity to transfer)","image/*"),F("swapImageUrl","Destination photo","image/*"),N("n","Variations",1,1,4),S("output_format","File format",["webp","jpeg"],"webp")],doc:ROOT+"ai-for-image/face-swapper/dzine-face-swapper"},
- {id:"tts",name:"Text to speech",group:"Audio",glyph:"♪",desc:"Generate a downloadable narration",category:"audio",type:"TEXT_TO_SPEECH",models:["tts-1","tts-1-hd"],conversation:true,schema:()=>[A("text","Text to speak","","Maximum 4,096 characters."),S("voice","Voice",["alloy","echo","fable","onyx","nova","shimmer"],"alloy"),S("response_format","Audio format",["mp3","opus","aac","flac","wav","pcm"],"mp3"),N("speed","Speech speed",1,.25,4,.05)],doc:ROOT+"ai-for-audio/text-to-speech/openai"},
+ {id:"tts",name:"Text to speech",group:"Audio",glyph:"♪",desc:"Generate a downloadable narration",category:"audio",type:"TEXT_TO_SPEECH",models:["tts-1","tts-1-hd",...Object.keys(ttsMore)],conversation:true,schema:m=>ttsMore[m]?ttsMore[m]():[A("text","Text to speak","","Maximum 4,096 characters."),S("voice","Voice",["alloy","echo","fable","onyx","nova","shimmer"],"alloy"),S("response_format","Audio format",["mp3","opus","aac","flac","wav","pcm"],"mp3"),N("speed","Speech speed",1,.25,4,.05)],doc:ROOT+"ai-for-audio/text-to-speech/openai"},
  {id:"clone",name:"Clone voice",group:"Audio",glyph:"♬",desc:"Speak using a permitted voice recording",category:"audio",type:"VOICE_CLONING",models:["elevenlabs-voice-cloning"],schema:()=>[F("audioUrl","Voice recording","audio/*"),A("text","Text to speak"),S("model_id","ElevenLabs model",cloneModels,cloneModels[0]),T("language_code","Language code","en"),S("output_format","Audio format",langFormats,langFormats[0]),N("voice_settings.stability","Stability",.5,0,1,.05),N("voice_settings.similarity_boost","Similarity",.75,0,1,.05),N("voice_settings.style","Style",0,0,1,.05),B("voice_settings.use_speaker_boost","Speaker boost",true),B("remove_background_noise","Remove background noise")],doc:ROOT+"ai-for-audio/voice-cloning/elevenlabs-voice-cloning"},
  {id:"transcribe",name:"Transcribe audio",group:"Audio",glyph:"≋",desc:"Speech to text, subtitles and JSON",category:"text",type:"SPEECH_TO_TEXT",models:["whisper-1"],schema:()=>[F("audioUrl","Audio recording","audio/*"),S("response_format","Output format",["text","json","srt","verbose_json","vtt"],"text"),T("language","Language code (optional)","","Leave blank for automatic detection."),A("prompt","Transcription guidance","","Optional context or vocabulary.",false),N("temperature","Temperature",0,0,1,.1)],doc:ROOT+"ai-for-audio/speech-to-text/whisper-1-speech-to-text"},
  {id:"video",name:"Text to video",group:"Video",glyph:"▷",desc:"Generate short videos with Veo",category:"video",type:"TEXT_TO_VIDEO",models:["veo3-video"],conversation:true,schema:()=>[A("prompt","Describe the video"),A("negativePrompt","Avoid","","",false),S("task_type","Veo version",["veo3-video","veo3-video-fast","veo3.1-video","veo3.1-video-fast"],"veo3-video"),S("aspect_ratio","Aspect ratio",["16:9","9:16","1:1"],"16:9"),S("veo3_duration","Duration",["8s"],"8s"),S("resolution","Resolution",["720p","1080p"],"720p"),B("generate_audio","Generate audio",false),F("reference_image_urls","Optional references (up to three)","image/*",false,true)],doc:ROOT+"ai-for-video/text-to-video/veo3-text-to-video"},
@@ -286,10 +325,16 @@ function renderField(def,saved){
   return {...def,box,input,get:()=>def.kind==="check"?input.checked:def.kind==="number"?input.value===""?undefined:Number(input.value):input.value.trim()}
 }
 function validateFeature(spec,prompt,model){
-  if(prompt.size&&model.startsWith("gpt-image")){
+  if(prompt.size&&model.startsWith("gpt-image")&&!model.startsWith("gpt-image-1")){
     const [w,h]=prompt.size.toLowerCase().split("x").map(Number);if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w%16||h%16||w*h<655360||w*h>8294400||Math.max(w,h)>3840||Math.max(w,h)/Math.min(w,h)>3)throw new Error("Use valid image dimensions (e.g. 1024x1024, 1536x1024, 1024x1536).")
   }
-  if(spec.id==="tts"&&prompt.text.length>4096)throw new Error("Text exceeds 4,096 characters.");
+  if(spec.id==="tts"){const max=model.startsWith("tts-1")?4096:model==="qwen3-tts-flash"?600:model==="gemini-3.8-flash-tts"?5000:Infinity;if(prompt.text.length>max)throw new Error("Text exceeds "+max.toLocaleString()+" characters.");}
+  if(model==="gemini-3.8-flash-tts"&&prompt.style?.length>200)throw new Error("Delivery direction exceeds 200 characters.");
+  if(model==="ideogram-3"&&prompt.resolution&&prompt.aspect_ratio)throw new Error("Use an aspect ratio or exact resolution, not both.");
+  if(model==="ideogram-3"&&prompt.transparent){if(prompt.rendering_speed==="FLASH")throw new Error("FLASH does not support transparency.");for(const k of ["style_type","style_preset","style_reference_images","character_reference_images"])delete prompt[k];}
+  if(model==="ideogram-4"){if(prompt.transparent){delete prompt.resolution;if(!prompt.output_resolution)throw new Error("Select the transparent output resolution tier.");}else{delete prompt.aspect_ratio;delete prompt.output_resolution;}}
+  if(model.startsWith("magic-art")&&Math.max(prompt.aspect_width,prompt.aspect_height)/Math.min(prompt.aspect_width,prompt.aspect_height)>2)throw new Error("Magic Art aspect ratio cannot exceed 2:1 or 1:2.");
+  if(model==="stable-image-ultra"&&!prompt.stable_image_ultra_image)delete prompt.stable_image_ultra_strength;
   if((spec.id==="generate"||spec.id==="edit"||spec.id==="replacebg")&&model.startsWith("gpt-image")&&prompt.prompt.length>4000)throw new Error("Image prompt exceeds 4,000 characters.");
   if(spec.id==="video"&&prompt.reference_image_urls?.length&&(prompt.aspect_ratio!=="16:9"||prompt.reference_image_urls.length>3))throw new Error("Veo references require 16:9 and at most three images.");
   if(prompt.output_compression!==undefined&&prompt.output_format==="png")delete prompt.output_compression
@@ -304,7 +349,7 @@ function renderFeature(spec){
   const main=$("#main");main.replaceChildren(heading(spec),el("p",{class:"muted",text:spec.desc}));
   if(spec.id==="clone"||spec.id==="faceswap")main.append(note("Use recordings and images you have permission to use. Generated media uses credits."));
   const stored=presets[spec.id]||{};
-  const [modelBox,modelInput]=select("AI model",spec.models,stored.model||spec.models[0],null,"More documented models are accessible in Advanced API.");
+  const [modelBox,modelInput]=select("AI model",spec.models.map(m=>[m,spec.labels?.[m]||m]),stored.model||spec.models[0],null,"Choose a model; its applicable controls appear below.");
   const form=panel(modelBox),fieldsBox=el("div",{class:"formgrid"}),status=el("p",{class:"hint"}),out=panel(el("p",{class:"hint",text:"Your results will appear here."}));
   let fields=[];
   const [asyncBox,asyncCheck]=check("Track long generation as an asynchronous job",stored.async??(spec.category==="video"||spec.category==="image"));
@@ -366,6 +411,7 @@ function renderChat(){
   const draft=load("toolbox.chatdraft","");
   const [promptBox,prompt]=field("Message","textarea",draft,{rows:4,placeholder:"Ask anything…"});
   prompt.addEventListener("input",()=>save("toolbox.chatdraft",prompt.value));
+  if(!prompt.value){const sharedText=state.shared.filter(x=>x.text);if(sharedText.length){prompt.value=sharedText.map(x=>x.text).join("\n\n");state.shared=state.shared.filter(x=>!x.text);}}
   const drawChat=()=>{history.replaceChildren();for(const m of state.chat){const card=el("div",{class:"chatmsg "+m.role},[el("b",{text:m.role==="user"?"You":m.model||"Assistant"}),el("div",{class:"answer",text:m.content})]);if(m.role==="assistant")card.append(outputButtons(m.content));history.append(card)}};
   function modelSettings(){
     model=modelSel.value;
@@ -414,6 +460,7 @@ function renderChat(){
 function renderNativeChat(){
   const main=$("#main"),spec=byId.nativechat;main.replaceChildren(heading(spec),note("Native chat accepts images and document attachments and can search the web. The compatible model catalog is a convenience, not a complete native model list. Enter any documented native chat model ID."));
   const [modelBox,model]=field("Native model ID","text",presets.nativechat?.model||"gpt-4o-mini");
+  const [quickModelBox,quickModel]=select("Choose a compatible chat model",["",...modelOptions()], "",v=>{if(v)model.value=v});
   const [promptBox,prompt]=field("Question or instructions","textarea","",{placeholder:"Summarize this document or explain this image…"});
   const f=fileField({label:"Images / documents",mime:"*/*",multiple:true,required:false});
   const [webBox,web]=check("Use web search",false);
@@ -442,7 +489,7 @@ function renderNativeChat(){
     }catch(e){status.className="error";status.textContent=e.message}
     finally{run.disabled=false;state.busy=false}
   },"primary");
-  main.append(panel(modelBox,promptBox,f.box,webBox,sitesBox,wordsBox,memoryBox,historyBox,limitBox,button("New conversation",()=>{cid="";cmodel="";status.textContent="New conversation."},"small"),el("div",{class:"actions"},[run]),status,button("Native chat documentation",()=>docs(ROOT+"chat-with-ai-api"),"small")),out)
+  main.append(panel(quickModelBox,modelBox,promptBox,f.box,webBox,sitesBox,wordsBox,memoryBox,historyBox,limitBox,button("New conversation",()=>{cid="";cmodel="";status.textContent="New conversation."},"small"),el("div",{class:"actions"},[run]),status,button("Native chat documentation",()=>docs(ROOT+"chat-with-ai-api"),"small")),out)
 }
 function renderAdvanced(){
   const main=$("#main"),spec=byId.advanced;main.replaceChildren(heading(spec),note("Use any exact model ID, feature type and parameters from the official documentation. This is the fallback for models and features without a dedicated form. No key is needed in the JSON."));
