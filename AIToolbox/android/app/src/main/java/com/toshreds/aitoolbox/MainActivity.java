@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private final Map<String,Uri> files = new ConcurrentHashMap<>();
     private final Set<String> results = ConcurrentHashMap.newKeySet();
+    private final Map<String,Uri> savedOutputs = new ConcurrentHashMap<>();
     private final JSONArray shared = new JSONArray();
     private WebView web;
     private volatile byte[] html;
@@ -97,7 +98,7 @@ public final class MainActivity extends Activity {
                 JSONObject req=new JSONObject(message.getData());
                 String id=req.getString("id"), op=req.getString("op");
                 JSONObject args=req.optJSONObject("args"); if(args==null)args=new JSONObject();
-                dispatch(id,op,args,reply);
+                try{dispatch(id,op,args,reply);}catch(Exception e){send(reply,id,null,safeError(e));}
             } catch(Exception ignored) { /* malformed bridge message */ }
         });
         captureShare(getIntent());
@@ -156,7 +157,7 @@ public final class MainActivity extends Activity {
     private static boolean validHtml(byte[] b){return b!=null && new String(b,StandardCharsets.UTF_8).contains("AI_TOOLBOX_BRIDGE_V1");}
     private void dispatch(String id,String op,JSONObject a,JavaScriptReplyProxy reply)throws Exception{
         switch(op){
-            case "info": send(reply,id,new JSONObject().put("keySet",keyPresent()).put("source",pageSource).put("version","0.1.0"),null);return;
+            case "info": send(reply,id,new JSONObject().put("keySet",keyPresent()).put("source",pageSource).put("version","0.2.0"),null);return;
             case "keySettings": editKey(id,reply);return;
             case "refresh": send(reply,id,new JSONObject().put("ok",true),null);refreshPage();return;
             case "pick":
@@ -175,6 +176,13 @@ public final class MainActivity extends Activity {
             case "copy":
                 ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("AI Toolbox",a.getString("text")));
                 send(reply,id,new JSONObject().put("ok",true),null);return;
+            case "openOutput":
+                Uri output=savedOutputs.get(a.getString("token"));
+                if(output==null)throw new IOException("Open the saved file in your Downloads folder.");
+                Intent viewer=new Intent(Intent.ACTION_VIEW).setDataAndType(output,getContentResolver().getType(output));
+                viewer.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(Intent.createChooser(viewer,"Open generated file"));
+                send(reply,id,new JSONObject().put("ok",true),null);return;
             case "docs":
                 String url=a.optString("url");
                 if(!url.startsWith("https://docs.1min.ai/")&&!url.equals("https://1min.ai/credit-calculator"))throw new SecurityException("Link not allowed");
@@ -185,6 +193,7 @@ public final class MainActivity extends Activity {
                         Object result;
                         switch(op){
                             case "request":result=request(a);break;
+                            case "readDocs":result=readDocs(a.getString("path"));break;
                             case "upload":result=upload(a.getString("token"));break;
                             case "download":result=download(a.getString("url"),a.optString("name"));break;
                             case "saveText":result=saveText(a.optString("name","result.txt"),a.getString("text"));break;
@@ -292,6 +301,14 @@ public final class MainActivity extends Activity {
             return out.toByteArray();
         }
     }
+    private Object readDocs(String path)throws Exception{
+        if(!path.equals("/sitemap.xml")&&!path.matches("/docs/api/[A-Za-z0-9._/-]{1,350}")||path.contains(".."))throw new SecurityException("Documentation path not allowed");
+        HttpURLConnection c=connection("https://docs.1min.ai"+path,25000);
+        try {
+            if(c.getResponseCode()!=200)throw new IOException("Documentation HTTP "+c.getResponseCode());
+            return new String(readLimited(c.getInputStream(),8*1024*1024),StandardCharsets.UTF_8);
+        }finally{c.disconnect();}
+    }
     private Object request(JSONObject a)throws Exception{
         String path=a.getString("path"), method=a.optString("method","GET");
         boolean compatible=path.equals("/openai/v1/models")||path.equals("/openai/v1/chat/completions");
@@ -303,12 +320,22 @@ public final class MainActivity extends Activity {
         try{
             c.setRequestMethod(method);
             c.setRequestProperty(compatible?"Authorization":"API-KEY",compatible?"Bearer "+secret:secret);
-            c.setRequestProperty("Accept","application/json");
+            c.setRequestProperty("Accept",compatible?"application/json":"application/json, audio/*, image/*, video/*, application/octet-stream");
             if(method.equals("POST")){
                 JSONObject body=a.getJSONObject("body");byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
                 if(bytes.length>2*1024*1024)throw new IOException("Request is too large");
                 c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");c.setFixedLengthStreamingMode(bytes.length);
                 try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+            }
+            int code=c.getResponseCode();
+            String mime=c.getContentType();
+            if(mime!=null)mime=mime.split(";")[0].trim().toLowerCase(Locale.ROOT);
+            if(code>=200&&code<300&&method.equals("POST")&&path.equals("/api/features")&&mime!=null&&
+                (mime.startsWith("audio/")||mime.startsWith("image/")||mime.startsWith("video/")||mime.equals("application/pdf")||mime.equals("application/zip")||mime.equals("application/octet-stream"))){
+                final String mediaType=mime;
+                String ext=MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                if(ext==null)ext=mime.equals("audio/wav")||mime.equals("audio/x-wav")?"wav":mime.equals("audio/mpeg")?"mp3":"bin";
+                return new JSONObject().put("localFile",save("ai-output-"+System.currentTimeMillis()+"."+ext,mediaType,out->{try(InputStream in=c.getInputStream()){copy(in,out,1024L*1024*1024);}}));
             }
             return response(c,secret);
         }finally{c.disconnect();}
@@ -360,9 +387,8 @@ public final class MainActivity extends Activity {
         try{
             URI u=new URI(url);String host=u.getHost();
             if(!"https".equals(u.getScheme())||host==null||u.getUserInfo()!=null||u.getPort()!=-1&&u.getPort()!=443)return false;
-            return host.equals("storage.1min.ai")||host.equals("asset.1min.ai")||host.startsWith("asset.1min.ai.s3.")&&host.endsWith(".amazonaws.com")||
-                host.matches("s3[.-][a-z0-9-]+\\.amazonaws\\.com")&&u.getPath().startsWith("/asset.1min.ai/")||
-                host.equals("s3.amazonaws.com")&&u.getPath().startsWith("/asset.1min.ai/");
+            return host.equals("storage.1min.ai")||host.equals("asset.1min.ai")||host.matches("asset(?:-staging)?\\.1min\\.ai\\.s3\\.[a-z0-9-]+\\.amazonaws\\.com")||
+                (host.matches("s3[.-][a-z0-9-]+\\.amazonaws\\.com")||host.equals("s3.amazonaws.com"))&&u.getPath().matches("/asset(?:-staging)?\\.1min\\.ai/.+");
         }catch(Exception e){return false;}
     }
     private static String safeName(String name){
@@ -390,7 +416,8 @@ public final class MainActivity extends Activity {
             String actual=name;
             try(Cursor c=getContentResolver().query(uri,new String[]{MediaStore.MediaColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())actual=c.getString(0);}
             catch(Exception ignored){}
-            return new JSONObject().put("name",actual).put("folder","Download/AI Toolbox");
+            String token=UUID.randomUUID().toString();savedOutputs.put(token,uri);
+            return new JSONObject().put("name",actual).put("folder","Download/AI Toolbox").put("token",token).put("mime",mime);
         }catch(Exception e){getContentResolver().delete(uri,null,null);throw e;}
     }
     private Object saveText(String name,String text)throws Exception{
@@ -404,6 +431,7 @@ public final class MainActivity extends Activity {
             String mime=c.getContentType();if(mime==null)mime="application/octet-stream";mime=mime.split(";")[0].trim();
             if(mime.equals("text/html")||mime.equals("application/xhtml+xml"))throw new IOException("Unexpected HTML instead of generated file");
             if(name.trim().isEmpty())name=Uri.parse(url).getLastPathSegment();if(name==null||name.trim().isEmpty())name="output";
+            if(!name.matches(".*\\.[a-zA-Z0-9]{1,8}$")){String ext=MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);if(ext!=null)name+="."+ext;}
             final String f=name;
             return save(f,mime,out->{try(InputStream in=c.getInputStream()){copy(in,out,1024L*1024*1024);}});
         }finally{c.disconnect();}
