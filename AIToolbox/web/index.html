@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101724">
+<title>AI Toolbox</title>
+<style>
+:root{color-scheme:dark;--bg:#101724;--surface:#182337;--surface2:#202e45;--line:#34435b;--text:#f2f6fd;--muted:#a8b7cd;--accent:#8bd5ff;--onaccent:#10263a;--danger:#ffb4b4;--ok:#a6e5be}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+body.light{color-scheme:light;--bg:#f4f6fa;--surface:#fff;--surface2:#e9eff7;--line:#c5d0df;--text:#192b40;--muted:#52647a;--accent:#176b9e;--onaccent:#fff;--danger:#a22727;--ok:#16753b}
+button,input,textarea,select{font:inherit}button{border:1px solid var(--line);border-radius:12px;background:var(--surface2);color:var(--text);padding:11px 14px;min-height:44px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button.primary{background:var(--accent);color:var(--onaccent);border-color:transparent;font-weight:700}
+button.quiet{background:transparent}button.danger{color:var(--danger)}button.small{min-height:36px;padding:6px 10px;font-size:13px}
+input:not([type=checkbox]),textarea,select{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px;min-height:44px}
+textarea{resize:vertical;min-height:96px}input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px}
+.head{display:flex;align-items:center;gap:9px;max-width:1000px;margin:auto}.brand{font-weight:760;font-size:21px;flex:1;letter-spacing:-.4px}
+.tabs{max-width:1000px;margin:10px auto 0;display:flex;gap:7px}.tabs button{flex:1;font-size:14px;padding:8px 4px;min-height:38px}.tabs .active{background:var(--accent);color:var(--onaccent);font-weight:700;border-color:transparent}
+main{max-width:1000px;padding:16px;margin:auto;padding-bottom:40px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px;letter-spacing:-.4px}h2{font-size:19px}h3{font-size:16px}
+.muted,.hint{color:var(--muted);font-size:13px}.hint{margin-top:5px}.label{display:block;font-weight:600;font-size:14px;margin:0 0 6px}.field{min-width:0;margin:0 0 14px}.check{display:flex;align-items:center;gap:9px;margin:12px 0}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:15px;margin-bottom:14px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tool{display:flex;align-items:flex-start;text-align:left;flex-direction:column;gap:7px;padding:15px;min-height:115px;background:var(--surface)}.tool strong{font-size:16px}.tool span{font-size:12px;color:var(--muted)}.tool .glyph{font-size:23px;color:var(--accent);line-height:1}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}.grow{flex:1}.toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.actions{display:flex;gap:8px;margin:15px 0}.actions button{flex:1}
+.search{margin-bottom:14px}.group{font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin:20px 0 10px}.error{color:var(--danger);white-space:pre-wrap;overflow-wrap:anywhere}.good{color:var(--ok)}.busy{color:var(--accent)}
+details{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}summary{cursor:pointer;font-size:14px;color:var(--accent);padding-bottom:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto;background:var(--bg);border-radius:10px;padding:12px;font-size:13px}
+.answer{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;user-select:text}.chatmsg{margin:0 0 12px;padding:13px;background:var(--surface);border-radius:12px}.chatmsg.user{background:var(--surface2);margin-left:20px}.chatmsg b{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}
+.result-media{display:block;width:100%;max-height:60vh;object-fit:contain;border-radius:10px;background:var(--bg);margin:8px 0}audio{width:100%}.filename{overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+.item{padding:12px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}.job{display:flex;gap:10px;align-items:flex-start}.job .grow{overflow:hidden}.badge{font-size:11px;border:1px solid var(--line);border-radius:20px;padding:3px 8px;display:inline-block}
+.notice{padding:11px;border-radius:10px;background:var(--surface2);font-size:13px;color:var(--muted);margin:8px 0}.files{display:flex;flex-wrap:wrap;gap:7px;margin:8px 0}.file{border:1px solid var(--line);padding:6px 8px;border-radius:10px;font-size:13px;max-width:100%;overflow-wrap:anywhere}
+.file button{padding:2px 7px;min-height:28px;margin-left:6px}.metric{font-size:14px;color:var(--muted)}.separator{height:1px;background:var(--line);margin:14px 0}
+@media(min-width:760px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}}
+@media(max-width:340px){.grid{grid-template-columns:1fr}.brand{font-size:18px}main{padding:12px}}
+</style>
+</head>
+<body>
+<!-- AI_TOOLBOX_BRIDGE_V1 -->
+<header><div class="head"><div class="brand">AI Toolbox</div><span id="keyState" class="hint">Checking key…</span><button class="small" id="gear" aria-label="Settings">Settings</button></div>
+<div class="tabs" id="tabs"><button data-tab="tools" class="active">Tools</button><button data-tab="jobs">History</button><button data-tab="settings">Settings</button></div></header>
+<main id="main" aria-live="polite"></main>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const el=(tag,attrs={},children=[])=>{const n=document.createElement(tag);for(const [k,v] of Object.entries(attrs)){if(k==="class")n.className=v;else if(k==="text")n.textContent=v;else if(k==="on")for(const [ev,fn] of Object.entries(v))n.addEventListener(ev,fn);else if(k==="checked"||k==="disabled"||k==="required")n[k]=!!v;else if(k==="value")n.value=v;else n.setAttribute(k,v)}for(const c of [].concat(children))if(c!==null&&c!==undefined)n.append(c instanceof Node?c:document.createTextNode(String(c)));return n};
+const button=(text,fn,cls="")=>el("button",{type:"button",class:cls,text,on:{click:fn}});
+const panel=(...children)=>el("section",{class:"panel"},children);
+const note=t=>el("div",{class:"notice",text:t});
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+const load=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
+const DEFAULTS={model:"gpt-6.2-sol",effort:"",temperature:"",top_p:"",maxTokens:4096,system:"",theme:"dark",confirm:true,autosave:false,history:true,poll:5};
+let settings={...DEFAULTS,...load("toolbox.settings",{})};
+let jobs=load("toolbox.jobs",[]),models=load("toolbox.models",[]),presets=load("toolbox.presets",{}),favorites=load("toolbox.favorites",[]);
+let state={tab:"tools",active:null,info:{},shared:[],chat:[],busy:false,jobBusy:new Set(),query:"",status:""};
+let seq=0;const pending=new Map();
+function bridge(op,args={}){
+  return new Promise((resolve,reject)=>{
+    if(!window.Native){reject(new Error("Open AI Toolbox in its Android wrapper to use the API."));return}
+    const id=String(++seq)+"-"+Date.now();const timer=setTimeout(()=>{pending.delete(id);reject(new Error("Operation timed out. A submitted generation may still have been charged."))},op==="download"||op==="upload"?600000:op==="pick"||op==="keySettings"?900000:180000);
+    pending.set(id,{resolve,reject,timer});
+    try{Native.postMessage(JSON.stringify({id,op,args}))}catch(e){clearTimeout(timer);pending.delete(id);reject(e)}
+  })
+}
+if(window.Native)Native.onmessage=event=>{try{const m=JSON.parse(event.data),p=pending.get(m.id);if(!p)return;pending.delete(m.id);clearTimeout(p.timer);m.ok?p.resolve(m.value):p.reject(new Error(m.error||"Operation failed"))}catch{}};
+const req=(path,body)=>bridge("request",{path,method:body===undefined?"GET":"POST",...(body===undefined?{}:{body})});
+const docs=p=>bridge("docs",{url:p}).catch(e=>alert(e.message));
+const ROOT="https://docs.1min.ai/docs/api/";
+const CHAT_DOC=ROOT+"openai-compatible";
+const FEATURE_DOC=ROOT+"ai-feature-api";
+const ALL_CHAT=("gpt-3.5-turbo gpt-4-turbo gpt-4.1 gpt-4.1-mini gpt-4.1-nano gpt-4o gpt-4o-mini gpt-5 gpt-5-mini gpt-5-nano gpt-5.1 gpt-5.2 gpt-5.4 gpt-5.4-mini gpt-5.4-nano gpt-5.5 gpt-5.6-luna gpt-5.6-terra gpt-5.6-sol gpt-6-astra gpt-6-sol gpt-6-luna gpt-6.1-sol gpt-6.1-terra gpt-6.2-astra gpt-6.2-sol o3 o3-mini deepseek-flash deepseek-v4-pro qwen-flash qwen-plus qwen-max qwen-vl-plus qwen-vl-max qwen3-max qwen3-8b qwen3-vl-flash qwen3-vl-plus qwen3.6-flash qwen3.6-max-preview qwen3.6-plus qwen3.7-flash qwen3.7-max qwen3.7-plus qwen3.8-flash qwen3.8-max qwen4-max glm-5 glm-5.1 glm-5.2 glm-5.3 glm-5.3-flash magistral-medium-latest magistral-small-latest ministral-14b-latest mistral-large-2512 mistral-large-4 mistral-large-latest mistral-medium-3-5 mistral-medium-latest mistral-small-2603 mistral-small-latest open-mistral-nemo moonshotai/kimi-k2.6 moonshotai/kimi-k2.7-code moonshotai/kimi-k3.1-pro meta/muse-spark-1.1 meta/muse-spark-1.2 meta/muse-spark-1.3 meta/muse-wonder meta/muse-ember").split(" ");
+const isReasoning=m=>/^(gpt-[56](?:[.-]|$)|o3(?:-|$))/.test(m);
+const noNone=m=>/^(gpt-6\.1-sol|gpt-6\.2-)/.test(m);
+const sampling=m=>!isReasoning(m)&&!/^(deepseek-|glm-)/.test(m);
+const noPenalties=m=>/^(meta\/muse-(wonder|ember))/.test(m);
+const jsonObject=m=>!m.startsWith("moonshotai/");
+const jsonSchema=m=>!(/^(deepseek-|qwen|glm-|moonshotai\/|gpt-3\.5-turbo$|gpt-4-turbo$)/.test(m));
+const allEfforts=m=>isReasoning(m)?["",...["none","minimal","low","medium","high","xhigh"].filter(x=>x!=="none"||!noNone(m))]:[""];
+const modelOptions=()=>models.length?models.map(x=>x.id):ALL_CHAT;
+function select(label,options,value,change,hint=""){
+  const a=el("select");for(const item of options){const [v,t]=Array.isArray(item)?item:[item,item];a.append(el("option",{value:String(v),text:t}))}
+  if(options.length&&!Array.from(a.options).some(o=>o.value===String(value)))a.selectedIndex=0;else a.value=String(value??"");
+  if(change)a.addEventListener("change",()=>change(a.value));
+  return [el("div",{class:"field"},[el("label",{class:"label",text:label}),a,hint?el("div",{class:"hint",text:hint}):null]),a]
+}
+function field(label,type,value,opts={}){
+  let a=type==="textarea"?el("textarea",{rows:opts.rows||4}):el("input",{type});
+  a.value=value??"";for(const k of ["min","max","step","placeholder","maxlength"])if(opts[k]!==undefined)a.setAttribute(k,opts[k]);
+  return [el("div",{class:"field"},[el("label",{class:"label",text:label}),a,opts.hint?el("div",{class:"hint",text:opts.hint}):null]),a]
+}
+function check(label,value,onChange){
+  const x=el("input",{type:"checkbox",checked:value});if(onChange)x.addEventListener("change",()=>onChange(x.checked));
+  return [el("label",{class:"check"},[x,el("span",{text:label})]),x]
+}
+function changeSetting(k,v){settings[k]=v;save("toolbox.settings",settings);document.body.classList.toggle("light",settings.theme==="light")}
+function go(tab){if(state.busy&&tab!=="jobs"){/* active request is not resubmitted */}state.tab=tab;state.active=null;render()}
+function activate(id){state.tab="tools";state.active=id;state.status="";render();window.scrollTo(0,0)}
+$("#gear").onclick=()=>go("settings");
+$("#tabs").addEventListener("click",e=>{if(e.target.dataset.tab)go(e.target.dataset.tab)});
+function updateKey(){const k=$("#keyState");k.textContent=state.info.keySet?"Key saved":"No API key";k.className=state.info.keySet?"hint good":"hint"}
+async function info(){try{state.info=await bridge("info");updateKey()}catch{state.info={};updateKey()}}
+async function editKey(){try{const r=await bridge("keySettings");state.info.keySet=r.keySet;updateKey();if(state.tab==="settings")render()}catch(e){alert(e.message)}}
+async function refreshModels(){
+  const data=await req("/openai/v1/models");if(!Array.isArray(data.data)||!data.data.length)throw new Error("Model catalog was empty");
+  models=data.data.filter(x=>typeof x.id==="string").sort((a,b)=>a.id.localeCompare(b.id));save("toolbox.models",models);
+  return models.length
+}
+window.refreshShared=async function(){
+  if(!window.Native)return;
+  try{const items=await bridge("takeShared");if(!items.length)return;
+    state.shared.push(...items);if(!state.active){state.tab="tools";render()}
+    else alert("Shared input is available. Use Add shared files in the file picker.")
+  }catch{}
+};
+function storeJobs(){
+  const persisted=jobs.filter(j=>settings.history||j.status==="PROCESSING"||j.status==="SUBMITTING"||j.status==="UNKNOWN").slice(0,80).map(j=>({...j,response:undefined,urls:undefined}));
+  return save("toolbox.jobs",persisted)
+}
+function jobUpdate(job,data){Object.assign(job,data);storeJobs();if(state.tab==="jobs")renderJobs()}
+function addJob(title,model,category){const j={id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2),title,model,category,status:"SUBMITTING",created:Date.now()};jobs.unshift(j);storeJobs();return j}
+function statusText(j){return {SUBMITTING:"Submitting",PROCESSING:"Processing",SUCCESS:"Complete",FAILURE:"Failed",UNKNOWN:"Outcome unknown"}[j.status]||j.status}
+function apiFailure(r){return r?.aiRecordDetail?.resultObject?.message||r?.aiRecordDetail?.resultObject?.error||"Provider reported failure."}
+function objectURLs(o){
+  const urls=[];function walk(x){if(typeof x==="string"&&/^https:\/\/(?:storage\.1min\.ai\/|asset\.1min\.ai(?:\/|\.s3\.)|s3[.-][a-z0-9-]+\.amazonaws\.com\/asset\.1min\.ai\/|s3\.amazonaws\.com\/asset\.1min\.ai\/)/.test(x)){if(!urls.includes(x))urls.push(x)}else if(Array.isArray(x))x.forEach(walk);else if(x&&typeof x==="object")Object.values(x).forEach(walk)}
+  walk(o?.temporaryUrl);walk(o?.temporaryUrls);walk(o?.aiRecordDetail?.temporaryUrl);walk(o?.aiRecordDetail?.resultObject);return urls
+}
+function resultText(r,category){
+  const v=r?.aiRecordDetail?.resultObject;
+  if(v===undefined||v===null)return "";
+  if(category==="image"||category==="audio"||category==="video"||category==="file")return "";
+  if(typeof v==="string")return v;
+  if(Array.isArray(v)&&v.every(x=>typeof x==="string"))return v.join("\n\n");
+  return JSON.stringify(v,null,2)
+}
+function setRecord(job,raw){
+  const r=raw?.aiRecord;
+  if(!r){jobUpdate(job,{status:"UNKNOWN",error:"No record was returned. Do not resubmit automatically.",response:raw});return}
+  const s=String(r.status||"UNKNOWN").toUpperCase(),status=s==="FAILED"?"FAILURE":s;
+  const update={recordId:r.uuid||job.recordId,status,response:raw,urls:objectURLs(r),credit:typeof r.metadata?.credit==="number"?r.metadata.credit:undefined,usedCredit:r.teamUser?.usedCredit,creditLimit:r.teamUser?.creditLimit,output:resultText(r,job.category)};
+  if(status==="FAILURE")update.error=apiFailure(r);
+  if(status==="SUCCESS"&&!update.output&&!update.urls.length)update.error="The provider did not return a downloadable URL. Refresh this record.";
+  jobUpdate(job,update)
+}
+async function pollJob(job,limit=180000){
+  if(!job.recordId||state.jobBusy.has(job.id))return;
+  state.jobBusy.add(job.id);
+  const until=Date.now()+limit;
+  try{
+    do{
+      const r=await req("/api/results/"+encodeURIComponent(job.recordId));
+      if(r.aiRecord===null){jobUpdate(job,{error:"Record not found or not accessible. No new generation was submitted."});break}
+      setRecord(job,r);
+      if(job.status!=="PROCESSING")break;
+      await pause(Math.max(3,Number(settings.poll)||5)*1000)
+    }while(Date.now()<until);
+  }catch(e){jobUpdate(job,{error:"Could not refresh result: "+e.message})}
+  finally{state.jobBusy.delete(job.id)}
+}
+function nameOf(url,job,i){let ext="";try{const path=new URL(url).pathname;ext=path.match(/\.[a-zA-Z0-9]{1,8}$/)?.[0]||""}catch{}
+  return (job.title||"output").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")+"-"+new Date(job.created).toISOString().replace(/[:.]/g,"-")+(i>0?"-"+(i+1):"")+ext
+}
+async function download(url,job,i=0){const r=await bridge("download",{url,name:nameOf(url,job,i)});return r.folder+"/"+r.name}
+async function saveText(text,name){const r=await bridge("saveText",{text,name});return r.folder+"/"+r.name}
+function outputButtons(text,name){
+  return el("div",{class:"toolbar"},[button("Copy",()=>bridge("copy",{text}).catch(e=>alert(e.message)),"small"),button("Save text",async()=>{try{alert("Saved to "+await saveText(text,name||"answer-"+Date.now()+".txt"))}catch(e){alert(e.message)}},"small")])
+}
+function renderResult(job,target){
+  target.replaceChildren();
+  target.append(el("div",{class:"row"},[el("h2",{class:"grow",text:job.title}),el("span",{class:"badge",text:statusText(job)})]));
+  if(job.model)target.append(el("p",{class:"hint",text:job.model}));
+  if(job.credit!==undefined)target.append(el("p",{class:"metric",text:"Reported credits: "+job.credit.toLocaleString()}));
+  if(job.usage)target.append(el("p",{class:"metric",text:"Tokens: "+(job.usage.prompt_tokens??"?")+" input / "+(job.usage.completion_tokens??"?")+" output (reasoning included)"}));
+  if(job.error)target.append(el("p",{class:job.status==="FAILURE"?"error":"hint",text:job.error}));
+  if(job.output){target.append(el("div",{class:"answer",text:job.output}),outputButtons(job.output,job.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")+"-"+Date.now()+".txt"))}
+  if(job.reasoning){target.append(el("details",{},[el("summary",{text:"Provider-reported reasoning text"}),el("pre",{text:job.reasoning})]))}
+  (job.urls||[]).forEach((url,i)=>{
+    let extension="";try{extension=new URL(url).pathname.split(".").pop().toLowerCase()}catch{}
+    let media;
+    if(job.category==="image"||/^(png|jpe?g|webp|gif|avif)$/.test(extension))media=el("img",{src:url,class:"result-media",alt:"Generated image "+(i+1),loading:"lazy"});
+    else if(job.category==="video"||/^(mp4|webm|mov)$/.test(extension))media=el("video",{src:url,controls:"",class:"result-media",preload:"metadata"});
+    else if(job.category==="audio"||/^(mp3|wav|m4a|ogg|aac|opus|flac)$/.test(extension))media=el("audio",{src:url,controls:"",preload:"metadata"});
+    if(media){media.addEventListener("error",()=>{media.replaceWith(note("Preview unavailable. Try downloading or refreshing the result."))});target.append(media)}
+    const msg=el("p",{class:"hint"});
+    const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{msg.textContent="Saved to "+await download(url,job,i)}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
+    target.append(b,msg)
+  });
+  if((job.urls||[]).length>1){const b=button("Download all",async()=>{b.disabled=true;try{for(let i=0;i<job.urls.length;i++)await download(job.urls[i],job,i);alert("Saved all available results to Download/AI Toolbox")}catch(e){alert(e.message)}finally{b.disabled=false}});target.append(b)}
+  if(job.recordId){const b=button("Refresh result / links",async()=>{b.disabled=true;await pollJob(job,1000);renderResult(job,target)},"small");target.append(el("div",{class:"toolbar"},[b,button("Copy result ID",()=>bridge("copy",{text:job.recordId}),"small")]))}
+  if(job.response){const raw=JSON.stringify(job.response,null,2);target.append(el("details",{},[el("summary",{text:"Raw API response"}),el("pre",{text:raw}),button("Save JSON",async()=>{try{alert("Saved to "+await saveText(raw,"response-"+Date.now()+".json"))}catch(e){alert(e.message)}},"small")]))}
+}
+async function runFeature(spec,body,out,endpoint="/api/features"){
+  const label=spec.name||"Custom request";
+  if((settings.confirm||spec.category==="video")&&!confirm("Submit "+label+" using "+body.model+"? This uses 1min.AI credits. Exact price is not guaranteed by the API."))return;
+  const j=addJob(label,body.model,spec.category);
+  state.busy=true;renderResult(j,out);
+  try{
+    const raw=await req(endpoint,body);setRecord(j,raw);renderResult(j,out);
+    if(j.status==="PROCESSING"&&j.recordId){await pollJob(j);renderResult(j,out)}
+    if(j.status==="SUCCESS"&&j.recordId&&!(j.urls||[]).length&&spec.category!=="text"){await pollJob(j,1000);renderResult(j,out)}
+    if(j.status==="SUCCESS"&&settings.autosave){
+      try{for(let i=0;i<(j.urls||[]).length;i++)await download(j.urls[i],j,i);if(j.output)await saveText(j.output,"result-"+Date.now()+".txt")}
+      catch(e){jobUpdate(j,{error:"Generation succeeded, but automatic save failed: "+e.message});renderResult(j,out)}
+    }
+  }catch(e){jobUpdate(j,{status:"UNKNOWN",error:e.message+" • Check 1min.AI history before trying again."});renderResult(j,out)}
+  finally{state.busy=false}
+}
+// Feature schemas contain only documented model parameters. Unlisted models are usable in Advanced API.
+const S=(key,label,options,value,hint)=>({key,label,kind:"select",options,value,hint});
+const N=(key,label,value,min,max,step=1,hint)=>({key,label,kind:"number",value,min,max,step,hint});
+const T=(key,label,value="",hint="",required=false)=>({key,label,kind:"text",value,hint,required});
+const A=(key,label,value="",hint="",required=true)=>({key,label,kind:"textarea",value,hint,required});
+const B=(key,label,value=false)=>({key,label,kind:"check",value});
+const F=(key,label,mime,required=true,multiple=false)=>({key,label,kind:"file",mime,required,multiple});
+const fmt=["png","jpeg","webp"];
+const aspect=["1:1","16:9","9:16","3:2","2:3","4:5","5:4"];
+const quality=m=>m.includes("2.5")?["low","medium","high","xhigh","max"]:["low","medium","high"];
+const gptImageFields=(m,edit=false)=>[...(edit?[F("imageUrl","Source image","image/*")]:[]),A("prompt",edit?"Describe the edits":"Describe the image"),T("size","Dimensions","1024x1024","Width x height; both divisible by 16.",true),S("quality","Quality",quality(m),"medium"),N("n","Number of outputs",1,1,10),S("background","Background",["auto","opaque"],"auto"),S("output_format","File format",fmt,"png"),N("output_compression","Compression (JPEG/WebP only)","",0,100,1)];
+const imageGenModels=["gpt-image-2.5-flare","gpt-image-2.5-sunburst","gpt-image-2","meta/muse-image","black-forest-labs/flux-schnell"];
+const cloneModels=["eleven_flash_v2_5","eleven_turbo_v2_5","eleven_multilingual_v2"];
+const langFormats=["mp3_44100_128","mp3_44100_64","mp3_44100_96","mp3_44100_192","mp3_22050_32","pcm_16000","pcm_22050","pcm_24000","pcm_44100"];
+const catalog=[
+ {id:"chat",name:"AI chat",group:"Text & documents",glyph:"✦",desc:"Conversation, writing, analysis, coding",category:"text"},
+ {id:"nativechat",name:"Analyze files & web",group:"Text & documents",glyph:"▤",desc:"PDFs, images, YouTube links and web search",category:"text"},
+ {id:"generate",name:"Generate images",group:"Images",glyph:"▧",desc:"Create images from descriptions",category:"image",type:"IMAGE_GENERATOR",models:imageGenModels,doc:ROOT+"ai-for-image/image-generator/image-generator-tag",schema:m=>m.startsWith("gpt-image")?gptImageFields(m):m==="meta/muse-image"?[A("prompt","Describe the image")]:[A("prompt","Describe the image"),S("aspect_ratio","Aspect ratio",aspect,"1:1"),N("output_quality","Output quality",80,0,100),N("num_inference_steps","Inference steps",4,1,4),S("megapixels","Megapixels",["0.25","1"],"1"),B("go_fast","Fast generation",true),N("seed","Seed (optional)","",0,4294967295)]},
+ {id:"edit",name:"Edit & restore images",group:"Images",glyph:"✎",desc:"Retouch, remove objects or change a photo",category:"image",type:"IMAGE_EDITOR",models:["gpt-image-2"],schema:m=>gptImageFields(m,true),doc:ROOT+"ai-for-image/image-text-editor/image-text-editor-tag"},
+ {id:"upscale",name:"Upscale image",group:"Images",glyph:"↗",desc:"Increase resolution and enhance details",category:"image",type:"IMAGE_UPSCALER",models:["stable-image"],schema:()=>[F("imageUrl","Image","image/*"),S("output_format","File format",fmt,"png")],doc:ROOT+"ai-for-image/image-upscaler/image-upscaler-tag"},
+ {id:"removebg",name:"Remove background",group:"Images",glyph:"◐",desc:"Isolate a subject",category:"image",type:"BACKGROUND_REMOVER",models:["clipdrop"],schema:()=>[F("imageUrl","Image","image/*")],doc:ROOT+"ai-for-image/background-remover/background-remover-tag"},
+ {id:"replacebg",name:"Replace background",group:"Images",glyph:"▨",desc:"Describe a different background",category:"image",type:"BACKGROUND_REPLACER",models:["gpt-image-2"],schema:()=>[F("imageUrl","Image","image/*"),A("prompt","Describe the background"),T("size","Dimensions","1024x1024","Both dimensions divisible by 16.",true),S("quality","Quality",["low","medium","high"],"medium"),S("background","Background",["auto","opaque"],"auto")]},
+ {id:"faceswap",name:"Face swap",group:"Images",glyph:"◎",desc:"Transfer a face between permitted images",category:"image",type:"FACE_SWAPPER",models:["dzine"],schema:()=>[F("targetImageUrl","Source face (identity to transfer)","image/*"),F("swapImageUrl","Destination photo","image/*"),N("n","Variations",1,1,4),S("output_format","File format",["webp","jpeg"],"webp")],doc:ROOT+"ai-for-image/face-swapper/dzine-face-swapper"},
+ {id:"tts",name:"Text to speech",group:"Audio",glyph:"♪",desc:"Generate a downloadable narration",category:"audio",type:"TEXT_TO_SPEECH",models:["tts-1","tts-1-hd"],conversation:true,schema:()=>[A("text","Text to speak","","Maximum 4,096 characters."),S("voice","Voice",["alloy","echo","fable","onyx","nova","shimmer"],"alloy"),S("response_format","Audio format",["mp3","opus","aac","flac","wav","pcm"],"mp3"),N("speed","Speech speed",1,.25,4,.05)],doc:ROOT+"ai-for-audio/text-to-speech/openai"},
+ {id:"clone",name:"Clone voice",group:"Audio",glyph:"♬",desc:"Speak using a permitted voice recording",category:"audio",type:"VOICE_CLONING",models:["elevenlabs-voice-cloning"],schema:()=>[F("audioUrl","Voice recording","audio/*"),A("text","Text to speak"),S("model_id","ElevenLabs model",cloneModels,cloneModels[0]),T("language_code","Language code","en"),S("output_format","Audio format",langFormats,langFormats[0]),N("voice_settings.stability","Stability",.5,0,1,.05),N("voice_settings.similarity_boost","Similarity",.75,0,1,.05),N("voice_settings.style","Style",0,0,1,.05),B("voice_settings.use_speaker_boost","Speaker boost",true),B("remove_background_noise","Remove background noise")],doc:ROOT+"ai-for-audio/voice-cloning/elevenlabs-voice-cloning"},
+ {id:"transcribe",name:"Transcribe audio",group:"Audio",glyph:"≋",desc:"Speech to text, subtitles and JSON",category:"text",type:"SPEECH_TO_TEXT",models:["whisper-1"],schema:()=>[F("audioUrl","Audio recording","audio/*"),S("response_format","Output format",["text","json","srt","verbose_json","vtt"],"text"),T("language","Language code (optional)","","Leave blank for automatic detection."),A("prompt","Transcription guidance","","Optional context or vocabulary.",false),N("temperature","Temperature",0,0,1,.1)],doc:ROOT+"ai-for-audio/speech-to-text/whisper-1-speech-to-text"},
+ {id:"video",name:"Text to video",group:"Video",glyph:"▷",desc:"Generate short videos with Veo",category:"video",type:"TEXT_TO_VIDEO",models:["veo3-video"],conversation:true,schema:()=>[A("prompt","Describe the video"),A("negativePrompt","Avoid","","",false),S("task_type","Veo version",["veo3-video","veo3-video-fast","veo3.1-video","veo3.1-video-fast"],"veo3-video"),S("aspect_ratio","Aspect ratio",["16:9","9:16","1:1"],"16:9"),S("veo3_duration","Duration",["8s"],"8s"),S("resolution","Resolution",["720p","1080p"],"720p"),B("generate_audio","Generate audio",false),F("reference_image_urls","Optional references (up to three)","image/*",false,true)],doc:ROOT+"ai-for-video/text-to-video/veo3-text-to-video"},
+ {id:"animate",name:"Animate image",group:"Video",glyph:"▻",desc:"Turn an image into a short video",category:"video",type:"IMAGE_TO_VIDEO",models:["heygen/heygen-video-1"],conversation:true,schema:()=>[F("imageUrl","First frame","image/*"),A("prompt","Describe movement"),S("resolution","Resolution",["480p","768p","2K"],"768p"),N("duration","Seconds",5,5,15),N("seed","Seed (optional)","",0,4294967295),S("prompt_enhancement","Prompt enhancement",["turbo","quality","disabled"],"quality")],doc:ROOT+"ai-for-video/image-to-video/heygen-image-to-video"},
+ {id:"advanced",name:"Advanced API",group:"More tools",glyph:"{ }",desc:"Any documented feature, model or parameter",category:"file"}
+];
+const byId=Object.fromEntries(catalog.map(t=>[t.id,t]));
+function render(){
+  document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===state.tab));
+  document.body.classList.toggle("light",settings.theme==="light");
+  if(state.tab==="settings")renderSettings();else if(state.tab==="jobs")renderJobs();
+  else if(state.active==="chat")renderChat();
+  else if(state.active==="nativechat")renderNativeChat();
+  else if(state.active==="advanced")renderAdvanced();
+  else if(state.active)renderFeature(byId[state.active]);else renderHome()
+}
+function renderHome(){
+  const main=$("#main");main.replaceChildren(el("h1",{text:"Tools"}),el("p",{class:"muted",text:"Choose what you want to do. Your API key stays in Android."}));
+  if(!window.Native)main.append(note("This is the hosted interface. API access and downloads require the Android wrapper."));
+  if(state.shared.length)main.append(note(state.shared.length+" shared item(s) ready to use."));
+  const search=el("input",{type:"search",placeholder:"Search tools",class:"search",value:state.query});
+  const area=el("div");main.append(search,area);
+  const fill=()=>{area.replaceChildren();const q=search.value.trim().toLowerCase();state.query=search.value;
+    const shown=catalog.filter(t=>(t.name+" "+t.desc+" "+t.group).toLowerCase().includes(q));
+    const card=t=>el("button",{class:"tool",type:"button",on:{click:()=>activate(t.id)}},[el("div",{class:"glyph",text:t.glyph}),el("strong",{text:t.name}),el("span",{text:t.desc})]);
+    if(!q&&favorites.length){const f=catalog.filter(t=>favorites.includes(t.id));if(f.length)area.append(el("h2",{class:"group",text:"Favorites"}),el("div",{class:"grid"},f.map(card)))}
+    for(const group of [...new Set(shown.map(t=>t.group))])area.append(el("h2",{class:"group",text:group}),el("div",{class:"grid"},shown.filter(t=>t.group===group).map(card)));
+    if(!shown.length)area.append(note("No matching tools. Try Advanced API."))
+  };search.addEventListener("input",fill);fill()
+}
+function heading(spec){
+  const fav=button(favorites.includes(spec.id)?"★":"☆",()=>{favorites=favorites.includes(spec.id)?favorites.filter(x=>x!==spec.id):[...favorites,spec.id];save("toolbox.favorites",favorites);fav.textContent=favorites.includes(spec.id)?"★":"☆"},"small");
+  return el("div",{class:"row"},[button("‹ Tools",()=>go("tools"),"small quiet"),el("h1",{class:"grow",text:spec.name}),fav])
+}
+function fileField(def,initial){
+  let files=[],existing=initial||"";const box=el("div",{class:"field"});
+  const list=el("div",{class:"files"});
+  const asset=el("input",{type:"text",placeholder:"Existing uploaded asset key (optional)",value:existing});
+  const draw=()=>{list.replaceChildren(...files.map((f,i)=>el("div",{class:"file"},[f.name||"Shared file",button("×",()=>{files.splice(i,1);draw()},"small")])));asset.disabled=files.length>0};
+  const add=arr=>{const matching=arr.filter(f=>f.token);if(!matching.length)return;files=def.multiple?[...files,...matching]:[matching[0]];draw()};
+  const pick=button("Choose "+(def.multiple?"files":"file"),async()=>{try{add(await bridge("pick",{mime:def.mime||"*/*",multiple:!!def.multiple}))}catch(e){alert(e.message)}});
+  const shared=button("Use shared",()=>{const eligible=state.shared.filter(f=>f.token&&(def.mime==="*/*"||!def.mime||f.mime?.startsWith(def.mime.split("/")[0]+"/")));if(!eligible.length){alert("No matching shared files.");return}const chosen=def.multiple?eligible:[eligible[0]];state.shared=state.shared.filter(f=>!chosen.includes(f));add(chosen)},"small");
+  box.append(el("label",{class:"label",text:def.label}),el("div",{class:"row"},[pick,shared]),list,asset,el("div",{class:"hint",text:"Files upload to 1min.AI when you submit. Reuse an asset key to avoid another upload."}));
+  return {box,get:()=>({files:[...files],existing:asset.value.trim()}),set:arr=>add(arr)}
+}
+function setDeep(obj,key,value){const a=key.split(".");let p=obj;for(let i=0;i<a.length-1;i++)p=p[a[i]]??={};p[a[a.length-1]]=value}
+function getDeep(obj,key){return key.split(".").reduce((p,k)=>p?.[k],obj)}
+function renderField(def,saved){
+  let v=saved===undefined?def.value:saved;
+  if(def.kind==="file"){const f=fileField(def,v);return {...def,...f}}
+  let pair;
+  if(def.kind==="select")pair=select(def.label,def.options,v,null,def.hint);
+  else if(def.kind==="check")pair=check(def.label,v);
+  else pair=field(def.label,def.kind==="textarea"?"textarea":def.kind==="number"?"number":"text",v,{...def});
+  const [box,input]=pair;
+  return {...def,box,input,get:()=>def.kind==="check"?input.checked:def.kind==="number"?input.value===""?undefined:Number(input.value):input.value.trim()}
+}
+function validateFeature(spec,prompt,model){
+  if(prompt.size&&model.startsWith("gpt-image")){
+    const [w,h]=prompt.size.toLowerCase().split("x").map(Number);if(!Number.isInteger(w)||!Number.isInteger(h)||w<=0||h<=0||w%16||h%16||w*h<655360||w*h>8294400||Math.max(w,h)>3840||Math.max(w,h)/Math.min(w,h)>3)throw new Error("Use valid image dimensions (e.g. 1024x1024, 1536x1024, 1024x1536).")
+  }
+  if(spec.id==="tts"&&prompt.text.length>4096)throw new Error("Text exceeds 4,096 characters.");
+  if((spec.id==="generate"||spec.id==="edit"||spec.id==="replacebg")&&model.startsWith("gpt-image")&&prompt.prompt.length>4000)throw new Error("Image prompt exceeds 4,000 characters.");
+  if(spec.id==="video"&&prompt.reference_image_urls?.length&&(prompt.aspect_ratio!=="16:9"||prompt.reference_image_urls.length>3))throw new Error("Veo references require 16:9 and at most three images.");
+  if(prompt.output_compression!==undefined&&prompt.output_format==="png")delete prompt.output_compression
+}
+async function assetFromFile(f){if(f.asset)return f.asset;const r=await bridge("upload",{token:f.token});const a={key:r.asset?.key||r.fileContent?.path,uuid:r.fileContent?.uuid,mime:r.asset?.mimetype||f.mime};if(!a.key)throw new Error("Upload did not return an asset key.");f.asset=a;return a}
+async function resolveFile(x,def){
+  if(x.files.length){const uploaded=[];for(const f of x.files)uploaded.push((await assetFromFile(f)).key);return def.multiple?uploaded:uploaded[0]}
+  if(x.existing)return def.multiple?x.existing.split(",").map(s=>s.trim()).filter(Boolean):x.existing;
+  if(def.required)throw new Error("Choose "+def.label.toLowerCase()+".")
+}
+function renderFeature(spec){
+  const main=$("#main");main.replaceChildren(heading(spec),el("p",{class:"muted",text:spec.desc}));
+  if(spec.id==="clone"||spec.id==="faceswap")main.append(note("Use recordings and images you have permission to use. Generated media uses credits."));
+  const stored=presets[spec.id]||{};
+  const [modelBox,modelInput]=select("AI model",spec.models,stored.model||spec.models[0],null,"More documented models are accessible in Advanced API.");
+  const form=panel(modelBox),fieldsBox=el("div",{class:"formgrid"}),status=el("p",{class:"hint"}),out=panel(el("p",{class:"hint",text:"Your results will appear here."}));
+  let fields=[];
+  const [asyncBox,asyncCheck]=check("Track long generation as an asynchronous job",stored.async??(spec.category==="video"||spec.category==="image"));
+  const advanced=el("details",{},[el("summary",{text:"Advanced model parameters"})]);
+  const [extraBox,extra]=field("Additional promptObject JSON","textarea",stored.extra||"{}",{rows:4,hint:"Optional documented parameters. Overrides form values; check the model documentation."});
+  advanced.append(extraBox,button("Model documentation",()=>docs(spec.doc||FEATURE_DOC),"small"),button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"));
+  function rebuild(){fields=spec.schema(modelInput.value).map(d=>renderField(d,stored.model===modelInput.value?getDeep(stored.values||{},d.key):undefined));fieldsBox.replaceChildren(...fields.map(f=>f.box))}
+  modelInput.addEventListener("change",rebuild);rebuild();
+  if(spec.category==="video")form.append(note("Video generation can consume a large share of your credit allowance. Review the credit calculator before generating."));
+  form.append(fieldsBox,asyncBox,advanced);
+  const remember=button("Save defaults",()=>{const values={};for(const f of fields)if(f.kind!=="file"&&f.kind!=="textarea")setDeep(values,f.key,f.get());presets[spec.id]={model:modelInput.value,values,extra:extra.value,async:asyncCheck.checked};save("toolbox.presets",presets);status.textContent="Defaults saved."},"small");
+  const run=button("Generate",async()=>{
+    if(state.busy){status.textContent="Another request is currently running.";return}
+    run.disabled=true;status.className="hint";status.textContent="Checking inputs…";state.busy=true;
+    try{
+      const p={},fileValues=[];
+      for(const f of fields){
+        if(f.kind==="file"){const x=f.get();if(!x.files.length&&!x.existing&&f.required)throw new Error("Choose "+f.label.toLowerCase()+".");fileValues.push([f,x]);continue}
+        const v=f.get();if(f.required&&(v===""||v===undefined))throw new Error("Enter "+f.label.toLowerCase()+".");
+        if(f.kind==="number"&&v!==undefined&&(!Number.isFinite(v)||v<f.min||v>f.max||!f.input.checkValidity()))throw new Error("Invalid "+f.label.toLowerCase()+".");
+        if(v!==undefined&&v!=="")setDeep(p,f.key,v)
+      }
+      validateFeature(spec,p,modelInput.value);
+      const e=JSON.parse(extra.value||"{}");if(!e||typeof e!=="object"||Array.isArray(e))throw new Error("Additional JSON must be an object.");
+      if(fileValues.some(([f,x])=>x.files.length)&&!confirm("Upload the selected files to 1min.AI? Only submit files you are permitted to share.")){status.textContent="Cancelled.";return}
+      for(const [f,x] of fileValues){status.textContent="Preparing "+f.label.toLowerCase()+"…";const val=await resolveFile(x,f);if(val!==undefined)setDeep(p,f.key,val)}
+      Object.assign(p,e);validateFeature(spec,p,modelInput.value);
+      const body={type:spec.type,model:modelInput.value,promptObject:p};
+      if(asyncCheck.checked)body.async=true;if(spec.conversation)body.conversationId=spec.type;
+      status.textContent="";await runFeature(spec,body,out)
+    }catch(e){status.className="error";status.textContent=e.message}
+    finally{run.disabled=false;state.busy=false}
+  },"primary");
+  form.append(el("div",{class:"actions"},[run,remember]),status);main.append(form,out)
+}
+function chatPayload(model,messages,options){
+  const max=Math.min(model==="gpt-4o"?16384:32768,Math.max(1,Number(options.maxTokens)||4096));
+  const body={model,messages,stream:false,max_completion_tokens:max};
+  if(isReasoning(model)&&options.effort&&allEfforts(model).includes(options.effort))body.reasoning_effort=options.effort;
+  if(sampling(model)){
+    for(const k of ["temperature","top_p","frequency_penalty","presence_penalty"]){
+      if(options[k]!==""&&options[k]!==undefined&&(!noPenalties(model)||!k.endsWith("_penalty")))body[k]=Number(options[k])
+    }
+    if(options.stop&&model!=="mistral-large-4"&&!noPenalties(model))body.stop=options.stop.split("\n").filter(Boolean).slice(0,4)
+  }
+  if(options.format==="json_object"&&jsonObject(model))body.response_format={type:"json_object"};
+  if(options.format==="json_schema"&&jsonSchema(model)){const schema=JSON.parse(options.schema);body.response_format={type:"json_schema",json_schema:{name:"toolbox_result",schema,strict:true}}}
+  if(messages.length>200||JSON.stringify(messages).length>100000)throw new Error("Conversation exceeds the documented request size. Start a new chat.");
+  return body
+}
+function renderChat(){
+  const main=$("#main"),spec=byId.chat;main.replaceChildren(heading(spec));
+  const options=load("toolbox.chatopts",{});let model=options.model||settings.model;
+  const choices=modelOptions();if(!choices.includes(model))model=choices[0];
+  const [modelBox,modelSel]=select("Model",choices,model,null,models.length?"Live catalog ("+models.length+" models)":"Documented catalog. Refresh in Settings for live availability.");
+  const advanced=el("details",{},[el("summary",{text:"Model settings"})]);
+  const form=panel(modelBox),controls=el("div",{class:"formgrid"}),history=el("div"),out=el("div"),status=el("p",{class:"hint"});
+  let getOptions;
+  const draft=load("toolbox.chatdraft","");
+  const [promptBox,prompt]=field("Message","textarea",draft,{rows:4,placeholder:"Ask anything…"});
+  prompt.addEventListener("input",()=>save("toolbox.chatdraft",prompt.value));
+  const drawChat=()=>{history.replaceChildren();for(const m of state.chat){const card=el("div",{class:"chatmsg "+m.role},[el("b",{text:m.role==="user"?"You":m.model||"Assistant"}),el("div",{class:"answer",text:m.content})]);if(m.role==="assistant")card.append(outputButtons(m.content));history.append(card)}};
+  function modelSettings(){
+    model=modelSel.value;
+    const [systemBox,system]=field("System instructions","textarea",options.system??settings.system,{rows:3});
+    const [maxBox,max]=field("Maximum completion tokens","number",options.maxTokens??settings.maxTokens,{min:1,max:model==="gpt-4o"?16384:32768,step:1,hint:"Includes reasoning tokens. Higher limits can reserve more credits."});
+    const [effortBox,effort]=select("Reasoning effort",allEfforts(model).map(x=>[x,x||"Provider default"]),options.effort??settings.effort,null,"Exact supported values vary by model. Unsupported values are rejected by 1min.AI.");
+    const [tempBox,temp]=field("Temperature","number",options.temperature??settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});
+    const [topBox,top]=field("Top P","number",options.top_p??settings.top_p,{min:0,max:1,step:.05,placeholder:"Provider default"});
+    const [freqBox,freq]=field("Frequency penalty","number",options.frequency_penalty??"",{min:-2,max:2,step:.1,placeholder:"Provider default"});
+    const [presBox,pres]=field("Presence penalty","number",options.presence_penalty??"",{min:-2,max:2,step:.1,placeholder:"Provider default"});
+    const [stopBox,stop]=field("Stop sequences (one per line)","textarea",options.stop??"",{rows:2});
+    const formats=[["","Text / default"],...(jsonObject(model)?[["json_object","JSON object"]]:[]),...(jsonSchema(model)?[["json_schema","Strict JSON schema"]]:[])];
+    const [formatBox,format]=select("Response format",formats,options.format||"");
+    const [schemaBox,schema]=field("JSON schema","textarea",options.schema||'{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}',{rows:5});
+    schemaBox.hidden=format.value!=="json_schema";format.addEventListener("change",()=>schemaBox.hidden=format.value!=="json_schema");
+    controls.replaceChildren(systemBox,maxBox,...(isReasoning(model)?[effortBox]:[note("Reasoning effort is not user-adjustable for this model.")]),...(sampling(model)?[tempBox,topBox,...(noPenalties(model)?[]:[freqBox,presBox,...(model==="mistral-large-4"?[]:[stopBox])])]:[note("Sampling controls are omitted for this model.")]),formatBox,schemaBox);
+    getOptions=()=>({model,system:system.value,maxTokens:max.value,effort:effort.value,temperature:temp.value,top_p:top.value,frequency_penalty:freq.value,presence_penalty:pres.value,stop:stop.value,format:format.value,schema:schema.value});
+    controls.addEventListener("change",()=>save("toolbox.chatopts",getOptions()),{once:true})
+  }
+  modelSel.addEventListener("change",()=>{Object.assign(options,getOptions(),{model:modelSel.value});save("toolbox.chatopts",options);modelSettings()});modelSettings();
+  advanced.append(controls,button("Save as chat defaults",()=>{const v=getOptions();save("toolbox.chatopts",v);for(const k of ["model","system","maxTokens","effort","temperature","top_p"])changeSetting(k,v[k]);status.textContent="Chat defaults saved."},"small"),button("API documentation",()=>docs(CHAT_DOC),"small"));
+  form.append(advanced);
+  const send=button("Send",async()=>{
+    if(state.busy){status.textContent="Another request is running.";return}const text=prompt.value.trim();if(!text){status.textContent="Enter a message.";return}
+    const o=getOptions();save("toolbox.chatopts",o);
+    const messages=[...(o.system.trim()?[{role:"system",content:o.system}]:[]),...state.chat.map(m=>({role:m.role,content:m.content})),{role:"user",content:text}];
+    let body;try{body=chatPayload(modelSel.value,messages,o)}catch(e){status.className="error";status.textContent=e.message;return}
+    const j=addJob("AI chat",modelSel.value,"text");send.disabled=true;state.busy=true;status.className="busy";status.textContent="Generating…";
+    try{
+      const raw=await req("/openai/v1/chat/completions",body);const choice=raw.choices?.[0],answer=choice?.message?.content;
+      if(!choice)throw new Error("No completion choice returned.");
+      const reason=choice.finish_reason,refusal=choice.message?.refusal;
+      const output=typeof answer==="string"?answer:answer?JSON.stringify(answer,null,2):refusal||"";
+      jobUpdate(j,{status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
+      if(output&&!refusal){state.chat.push({role:"user",content:text},{role:"assistant",model:modelSel.value,content:output});prompt.value="";save("toolbox.chatdraft","");drawChat()}
+      status.className="hint";status.textContent=j.error||"Complete";
+      out.replaceChildren();renderResult(j,out);if(settings.autosave&&output)await saveText(output,"chat-"+Date.now()+".txt")
+    }catch(e){if(j.status==="SUCCESS")status.textContent="Answer received; save failed: "+e.message;else{jobUpdate(j,{status:"UNKNOWN",error:e.message});status.textContent=e.message+" • Not automatically retried."}status.className="error";renderResult(j,out)}
+    finally{send.disabled=false;state.busy=false}
+  },"primary");
+  const clear=button("New chat",()=>{if(state.busy)return;if(state.chat.length&&!confirm("Start a new conversation?"))return;state.chat=[];drawChat();out.replaceChildren();status.textContent=""});
+  const exportChat=button("Export chat",async()=>{try{alert("Saved to "+await saveText(state.chat.map(m=>m.role+": "+m.content).join("\n\n"),"chat-"+Date.now()+".txt"))}catch(e){alert(e.message)}},"small");
+  form.append(el("div",{class:"toolbar"},[clear,exportChat]));drawChat();
+  main.append(form,history,panel(promptBox,el("div",{class:"actions"},[send]),status),out)
+}
+function renderNativeChat(){
+  const main=$("#main"),spec=byId.nativechat;main.replaceChildren(heading(spec),note("Native chat accepts images and document attachments and can search the web. The compatible model catalog is a convenience, not a complete native model list. Enter any documented native chat model ID."));
+  const [modelBox,model]=field("Native model ID","text",presets.nativechat?.model||"gpt-4o-mini");
+  const [promptBox,prompt]=field("Question or instructions","textarea","",{placeholder:"Summarize this document or explain this image…"});
+  const f=fileField({label:"Images / documents",mime:"*/*",multiple:true,required:false});
+  const [webBox,web]=check("Use web search",false);
+  const [sitesBox,sites]=field("Search sites","number",3,{min:1,max:10,step:1});
+  const [wordsBox,words]=field("Maximum search words","number",1000,{min:100,max:10000,step:100});
+  const [memoryBox,mem]=check("Use 1min.AI memories",false);
+  const [historyBox,hist]=check("Use conversation history",true);
+  const [limitBox,limit]=field("History messages","number",10,{min:1,max:100,step:1});
+  let cid="",cmodel="";const out=panel(),status=el("p",{class:"hint"});
+  const run=button("Ask AI",async()=>{
+    if(state.busy)return;if(!prompt.value.trim()||!model.value.trim()){status.textContent="Enter a model and question.";return}
+    const m=model.value.trim(),question=prompt.value.trim(),fileData=f.get();state.busy=true;run.disabled=true;
+    try{
+      const images=[],files=[];
+      if(fileData.files.length&&!confirm("Upload selected files to 1min.AI?"))return;
+      for(const file of fileData.files){status.textContent="Uploading "+file.name+"…";const a=await assetFromFile(file);if(a.mime?.startsWith("image/"))images.push(a.key);else if(a.uuid)files.push(a.uuid);else throw new Error("No document ID was returned.")}
+      if(fileData.existing){for(const key of fileData.existing.split(",").map(x=>x.trim()).filter(Boolean)){if(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(key))files.push(key);else images.push(key)}}
+      if(!confirm("Submit question using "+m+"? This may use credits."))return;
+      if(hist.checked&&(!cid||cmodel!==m)){const r=await req("/api/conversations",{type:"UNIFY_CHAT_WITH_AI",title:"AI Toolbox",model:m});cid=r.uuid||r.conversation?.uuid;if(!cid)throw new Error("Conversation creation returned no ID. Try without history.");cmodel=m}
+      const p={prompt:question,settings:{webSearchSettings:{webSearch:web.checked,...(web.checked?{numOfSite:Number(sites.value)||3,maxWord:Number(words.value)||1000}:{})},historySettings:{historyMessageLimit:Number(limit.value)||10,isMixed:false},withMemories:mem.checked}};
+      if(hist.checked&&cid)p.conversationId=cid;
+      if(images.length||files.length)p.attachments={images,files};
+      presets.nativechat={model:m};save("toolbox.presets",presets);status.textContent="";
+      const j=addJob(spec.name,m,"text");const raw=await req("/api/chat-with-ai",{type:"UNIFY_CHAT_WITH_AI",model:m,promptObject:p}).catch(e=>{jobUpdate(j,{status:"UNKNOWN",error:e.message});throw e});
+      setRecord(j,raw);renderResult(j,out);if(j.status==="PROCESSING")await pollJob(j);renderResult(j,out);if(settings.autosave&&j.output)await saveText(j.output,"analysis-"+Date.now()+".txt")
+    }catch(e){status.className="error";status.textContent=e.message}
+    finally{run.disabled=false;state.busy=false}
+  },"primary");
+  main.append(panel(modelBox,promptBox,f.box,webBox,sitesBox,wordsBox,memoryBox,historyBox,limitBox,button("New conversation",()=>{cid="";cmodel="";status.textContent="New conversation."},"small"),el("div",{class:"actions"},[run]),status,button("Native chat documentation",()=>docs(ROOT+"chat-with-ai-api"),"small")),out)
+}
+function renderAdvanced(){
+  const main=$("#main"),spec=byId.advanced;main.replaceChildren(heading(spec),note("Use any exact model ID, feature type and parameters from the official documentation. This is the fallback for models and features without a dedicated form. No key is needed in the JSON."));
+  const [endpointBox,endpoint]=select("API endpoint",["/api/features","/api/chat-with-ai","/openai/v1/chat/completions"],"/api/features");
+  const initial=load("toolbox.advanced",{type:"IMAGE_GENERATOR",model:"gpt-image-2",async:true,promptObject:{prompt:"",size:"1024x1024",quality:"medium",n:1,output_format:"png"}});
+  const [bodyBox,body]=field("JSON request body","textarea",JSON.stringify(initial,null,2),{rows:12});
+  const [categoryBox,category]=select("Output type",["image","audio","video","text","file"],"image");
+  const status=el("p",{class:"hint"}),out=panel();
+  const files=fileField({label:"Upload assets independently",mime:"*/*",multiple:true});
+  const assetArea=el("div");
+  const upload=button("Upload selected assets",async()=>{if(state.busy)return;const selected=files.get().files;if(!selected.length){alert("Choose files first.");return}if(!confirm("Upload these files to 1min.AI?"))return;upload.disabled=true;assetArea.replaceChildren();try{for(const f of selected){const a=await assetFromFile(f);assetArea.append(el("div",{class:"item"},[el("div",{text:f.name}),el("pre",{text:JSON.stringify(a,null,2)}),button("Copy asset key",()=>bridge("copy",{text:a.key}),"small"),a.uuid?button("Copy file ID",()=>bridge("copy",{text:a.uuid}),"small"):null]))}}catch(e){assetArea.append(el("p",{class:"error",text:e.message}))}finally{upload.disabled=false}},"small");
+  const examples=button("Load example for endpoint",()=>{const p=endpoint.value;body.value=JSON.stringify(p==="/api/features"?{type:"IMAGE_GENERATOR",model:"gpt-image-2",async:true,promptObject:{prompt:"",size:"1024x1024",quality:"medium"}}:p==="/api/chat-with-ai"?{type:"UNIFY_CHAT_WITH_AI",model:"gpt-4o-mini",promptObject:{prompt:""}}:{model:"gpt-4.1-mini",messages:[{role:"user",content:""}],max_completion_tokens:1024,stream:false},null,2)},"small");
+  const run=button("Submit request",async()=>{
+    if(state.busy)return;run.disabled=true;
+    try{
+      const b=JSON.parse(body.value);if(!b||typeof b!=="object"||Array.isArray(b)||typeof b.model!=="string"||!b.model.trim())throw new Error("JSON object must include an exact model ID.");
+      if(b.stream||b.api_key||b.apiKey||b.Authorization||b["API-KEY"])throw new Error("Use non-streaming JSON without credentials.");
+      save("toolbox.advanced",b);status.textContent="";
+      if(endpoint.value==="/openai/v1/chat/completions"){
+        if(!confirm("Submit a paid text request using "+b.model+"?"))return;
+        state.busy=true;const j=addJob("Advanced chat",b.model,"text");
+        try{const raw=await req(endpoint.value,b);jobUpdate(j,{status:"SUCCESS",output:raw.choices?.[0]?.message?.content||"",usage:raw.usage,response:raw});renderResult(j,out)}
+        catch(e){jobUpdate(j,{status:"UNKNOWN",error:e.message});renderResult(j,out)}
+      }else{await runFeature({name:"Advanced "+(b.type||"request"),category:category.value},b,out,endpoint.value)}
+    }catch(e){status.className="error";status.textContent=e.message}
+    finally{run.disabled=false;state.busy=false}
+  },"primary");
+  main.append(panel(endpointBox,examples,bodyBox,categoryBox,el("div",{class:"actions"},[run]),status,button("Feature documentation",()=>docs(FEATURE_DOC),"small"),button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small")),panel(el("h2",{text:"Asset uploader"}),files.box,upload,assetArea),out)
+}
+function renderJobs(){
+  const main=$("#main");main.replaceChildren(el("h1",{text:"History & jobs"}),el("p",{class:"muted",text:"Refresh a record instead of repeating a paid generation."}));
+  const pendingJobs=jobs.filter(j=>j.status==="PROCESSING"&&j.recordId);
+  const [idBox,id]=field("Recover a result by ID","text","",{placeholder:"Paste AI record UUID"});
+  const recover=button("Retrieve result",async()=>{const key=id.value.trim();if(!/^[A-Za-z0-9_-]{1,100}$/.test(key)){alert("Enter a valid record ID.");return}let j=jobs.find(x=>x.recordId===key);if(!j){j=addJob("Recovered result","", "file");jobUpdate(j,{recordId:key,status:"PROCESSING"})}await pollJob(j,1000);renderJobs()},"small");
+  main.append(panel(idBox,recover,button("Refresh pending jobs",async()=>{for(const j of pendingJobs)await pollJob(j,1000);renderJobs()},"small"),button("Clear finished history",()=>{if(!confirm("Remove completed local records? Downloaded files are not deleted."))return;jobs=jobs.filter(j=>["PROCESSING","UNKNOWN","SUBMITTING"].includes(j.status));storeJobs();renderJobs()},"small danger")));
+  if(!jobs.length){main.append(note("No requests yet."));return}
+  for(const job of jobs){
+    const item=panel(el("div",{class:"job"},[el("div",{class:"grow"},[el("h3",{text:job.title}),el("p",{class:"hint",text:(job.model||"")+" • "+new Date(job.created).toLocaleString()})]),el("span",{class:"badge",text:statusText(job)})]));
+    if(job.error)item.append(el("p",{class:"hint",text:job.error}));
+    const display=el("div");
+    const show=button("View result",()=>{if(!display.hasChildNodes())renderResult(job,display);else display.replaceChildren()},"small");
+    const refresh=button("Refresh",async()=>{refresh.disabled=true;await pollJob(job,1000);renderJobs()},"small");
+    const remove=button("Remove",()=>{if(["PROCESSING","SUBMITTING"].includes(job.status)&&!confirm("Stop tracking this record locally? The provider may still finish and charge for it."))return;jobs=jobs.filter(x=>x!==job);storeJobs();renderJobs()},"small danger");
+    item.append(el("div",{class:"toolbar"},[show,job.recordId?refresh:null,remove]),display);main.append(item)
+  }
+}
+function renderSettings(){
+  const main=$("#main");main.replaceChildren(el("h1",{text:"Settings"}));
+  const keyStatus=el("p",{class:"hint",text:state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key."});
+  const status=el("p",{class:"hint"});
+  const test=button("Test key & refresh model list",async()=>{test.disabled=true;status.className="busy";status.textContent="Checking connection…";try{const n=await refreshModels();status.className="good";status.textContent="Connected. "+n+" compatible models available.";setTimeout(()=>{if(state.tab==="settings")render()},1300)}catch(e){status.className="error";status.textContent=e.message}finally{test.disabled=false}},"primary");
+  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button("Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The model endpoint does not report your credit balance. Generation results sometimes include credit usage; otherwise check 1min.AI."})));
+  const choices=modelOptions();const [modelBox,model]=select("Default chat model",choices,settings.model, v=>{changeSetting("model",v);localStorage.removeItem("toolbox.chatopts");render()});
+  const [effBox,eff]=select("Default reasoning effort",allEfforts(model.value).map(x=>[x,x||"Provider default"]),settings.effort,v=>{changeSetting("effort",v);localStorage.removeItem("toolbox.chatopts")});
+  const [tempBox,temp]=field("Default temperature","number",settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});temp.onchange=()=>{if(temp.checkValidity()){changeSetting("temperature",temp.value);localStorage.removeItem("toolbox.chatopts")}};
+  const [topBox,top]=field("Default top P","number",settings.top_p,{min:0,max:1,step:.05,placeholder:"Provider default"});top.onchange=()=>{if(top.checkValidity()){changeSetting("top_p",top.value);localStorage.removeItem("toolbox.chatopts")}};
+  const [maxBox,max]=field("Maximum completion tokens","number",settings.maxTokens,{min:1,max:32768,step:1});max.onchange=()=>{if(max.checkValidity()){changeSetting("maxTokens",Number(max.value));localStorage.removeItem("toolbox.chatopts")}};
+  const [sysBox,sys]=field("Default system instructions","textarea",settings.system,{rows:3});sys.onchange=()=>{changeSetting("system",sys.value);localStorage.removeItem("toolbox.chatopts")};
+  main.append(panel(el("h2",{text:"Chat defaults"}),modelBox,...(isReasoning(model.value)?[effBox]:[]),...(sampling(model.value)?[tempBox,topBox]:[]),maxBox,sysBox,el("p",{class:"hint",text:"The app omits unsupported settings. Exact accepted reasoning values and token limits vary by model."})));
+  const [themeBox,theme]=select("Appearance",["dark","light"],settings.theme,v=>changeSetting("theme",v));
+  const [confirmBox]=check("Confirm media generation before spending credits",settings.confirm,v=>changeSetting("confirm",v));
+  const [autoBox]=check("Automatically save successful outputs",settings.autosave,v=>changeSetting("autosave",v));
+  const [histBox]=check("Keep local completed history",settings.history,v=>{changeSetting("history",v);storeJobs()});
+  const [pollBox,poll]=field("Job polling interval (seconds)","number",settings.poll,{min:3,max:60,step:1});poll.onchange=()=>{if(poll.checkValidity())changeSetting("poll",Number(poll.value))};
+  main.append(panel(el("h2",{text:"Application"}),themeBox,confirmBox,autoBox,histBox,pollBox,el("p",{class:"hint",text:"Downloads: Download/AI Toolbox. Media links can expire; save files you want to keep."}),button("Refresh hosted interface",()=>{if(state.busy){alert("Finish the current request before refreshing.");return}if(confirm("Reload the latest interface from GitHub?"))bridge("refresh").catch(e=>alert(e.message))}),el("p",{class:"hint",text:"Wrapper "+(state.info.version||"unknown")+" • Interface "+(state.info.source||"browser preview")}),button("Reset tool defaults",()=>{if(confirm("Reset all saved model and generation defaults?")){settings={...DEFAULTS};presets={};save("toolbox.settings",settings);save("toolbox.presets",presets);localStorage.removeItem("toolbox.chatopts");render()}},"small"),button("Official API documentation",()=>docs(ROOT+"openai-compatible"),"small")));
+  main.append(note("Uploads and prompts are sent to 1min.AI and its selected model provider. Keep sensitive client files out unless permitted. The key itself is not stored in web settings."))
+}
+// Requests that were in-flight when the app closed cannot be retried safely.
+for(const j of jobs)if(j.status==="SUBMITTING")j.status="UNKNOWN";
+storeJobs();render();info().then(async()=>{await window.refreshShared();if(state.info.keySet&&!models.length){try{await refreshModels();if(!state.active&&state.tab==="tools")render()}catch{}}});
+</script>
+</body>
+</html>
