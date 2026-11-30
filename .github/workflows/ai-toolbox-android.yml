@@ -1,0 +1,40 @@
+name: AI Toolbox Android APK
+on:
+  push:
+    paths:
+      - 'AIToolbox/android/**'
+      - '.github/workflows/ai-toolbox-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Check hosted JavaScript syntax
+        run: node -e "const h=require('fs').readFileSync('AIToolbox/web/index.html','utf8'); new Function(h.slice(h.indexOf('<script>')+8,h.lastIndexOf('</script>')))"
+      - name: Build installable APK
+        run: gradle -p AIToolbox/android assembleRelease --no-daemon
+      - name: Verify and package APK
+        run: |
+          mkdir -p dist
+          cp AIToolbox/android/app/build/outputs/apk/release/app-release.apk dist/AIToolbox-0.1.0.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AIToolbox-0.1.0.apk
+          cd dist
+          sha256sum AIToolbox-0.1.0.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIToolbox-Android
+          path: dist/
+          if-no-files-found: error
