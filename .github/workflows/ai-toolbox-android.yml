@@ -33,10 +33,10 @@ jobs:
       - name: Verify and package APK
         run: |
           mkdir -p dist
-          cp AIToolbox/android/app/build/outputs/apk/release/app-release.apk dist/AIToolbox-0.1.0.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AIToolbox-0.1.0.apk
+          cp AIToolbox/android/app/build/outputs/apk/release/app-release.apk dist/AIToolbox-0.2.0.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/AIToolbox-0.2.0.apk
           cd dist
-          sha256sum AIToolbox-0.1.0.apk > SHA256SUMS.txt
+          sha256sum AIToolbox-0.2.0.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: AIToolbox-Android
