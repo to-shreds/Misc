@@ -120,9 +120,12 @@ function jobUpdate(job,data){Object.assign(job,data);storeJobs();if(state.tab===
 function addJob(title,model,category){const j={id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2),title,model,category,status:"SUBMITTING",created:Date.now()};jobs.unshift(j);storeJobs();return j}
 function statusText(j){return {SUBMITTING:"Submitting",PROCESSING:"Processing",SUCCESS:"Complete",FAILURE:"Failed",UNKNOWN:"Outcome unknown"}[j.status]||j.status}
 function apiFailure(r){return r?.aiRecordDetail?.resultObject?.message||r?.aiRecordDetail?.resultObject?.error||"Provider reported failure."}
+function validResultURL(value){
+  try{const u=new URL(value),h=u.hostname;return u.protocol==="https:"&&!u.username&&!u.password&&(!u.port||u.port==="443")&&(h==="storage.1min.ai"||h==="asset.1min.ai"||/^asset(?:-staging)?\.1min\.ai\.s3\.[a-z0-9-]+\.amazonaws\.com$/.test(h)||(/^s3[.-][a-z0-9-]+\.amazonaws\.com$/.test(h)||h==="s3.amazonaws.com")&&/^\/asset(?:-staging)?\.1min\.ai\/.+/.test(u.pathname))}catch{return false}
+}
 function objectURLs(o){
-  const urls=[];function walk(x){if(typeof x==="string"&&/^https:\/\/(?:storage\.1min\.ai\/|asset\.1min\.ai(?:\/|\.s3\.)|s3[.-][a-z0-9-]+\.amazonaws\.com\/asset\.1min\.ai\/|s3\.amazonaws\.com\/asset\.1min\.ai\/)/.test(x)){if(!urls.includes(x))urls.push(x)}else if(Array.isArray(x))x.forEach(walk);else if(x&&typeof x==="object")Object.values(x).forEach(walk)}
-  walk(o?.temporaryUrl);walk(o?.temporaryUrls);walk(o?.aiRecordDetail?.temporaryUrl);walk(o?.aiRecordDetail?.resultObject);return urls
+  const urls=[];function walk(x){if(typeof x==="string"&&validResultURL(x)){if(!urls.includes(x))urls.push(x)}else if(Array.isArray(x))x.forEach(walk);else if(x&&typeof x==="object")Object.values(x).forEach(walk)}
+  walk(o?.temporaryUrl);walk(o?.temporaryUrls);walk(o?.aiRecordDetail?.temporaryUrl);walk(o?.aiRecordDetail?.temporaryUrls);walk(o?.aiRecordDetail?.resultObject);return urls
 }
 function resultText(r,category){
   const v=r?.aiRecordDetail?.resultObject;
@@ -183,10 +186,10 @@ function renderResult(job,target){
     else if(job.category==="audio"||/^(mp3|wav|m4a|ogg|aac|opus|flac)$/.test(extension))media=el("audio",{src:url,controls:"",preload:"metadata"});
     if(media){media.addEventListener("error",()=>{media.replaceWith(note("Preview unavailable. Try downloading or refreshing the result."))});target.append(media)}
     const msg=el("p",{class:"hint"});
-    const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{msg.textContent="Saved to "+await download(url,job,i)}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
+    const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{const saved=await bridge("download",{url,name:nameOf(url,job,i)});msg.textContent="Saved to "+saved.folder+"/"+saved.name;if(saved.token)msg.after(button("Open file",()=>bridge("openOutput",{token:saved.token}).catch(e=>alert(e.message)),"small"))}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
     target.append(b,msg)
   });
-  if(job.savedFile)target.append(note("Saved to "+job.savedFile.folder+"/"+job.savedFile.name));
+  if(job.savedFile){target.append(note("Saved to "+job.savedFile.folder+"/"+job.savedFile.name));if(job.savedFile.token)target.append(button("Open saved file",()=>bridge("openOutput",{token:job.savedFile.token}).catch(e=>alert(e.message)),"primary"))}
   if((job.urls||[]).length>1){const b=button("Download all",async()=>{b.disabled=true;try{for(let i=0;i<job.urls.length;i++)await download(job.urls[i],job,i);alert("Saved all available results to Download/AI Toolbox")}catch(e){alert(e.message)}finally{b.disabled=false}});target.append(b)}
   if(job.recordId){const b=button("Refresh result / links",async()=>{b.disabled=true;await pollJob(job,1000);renderResult(job,target)},"small");target.append(el("div",{class:"toolbar"},[b,button("Copy result ID",()=>bridge("copy",{text:job.recordId}),"small")]))}
   if(job.response){const raw=JSON.stringify(job.response,null,2);target.append(el("details",{},[el("summary",{text:"Raw API response"}),el("pre",{text:raw}),button("Save JSON",async()=>{try{alert("Saved to "+await saveText(raw,"response-"+Date.now()+".json"))}catch(e){alert(e.message)}},"small")]))}
@@ -251,8 +254,8 @@ const heygenVoices=["nadine","tabitha","bram","gareth","noelle","meredith","sabr
 const ttsMore={
  "google-tts":()=>[A("text","Text to speak"),T("languageCode","Language code","en-US","BCP-47 code.",true),T("name","Voice name","en-US-Standard-A","Choose a supported Google voice name.",true),S("ssmlGender","Gender",["","FEMALE","MALE","NEUTRAL"],""),N("speakingRate","Speed",1,.25,4,.05),N("pitch","Pitch",0,-20,20,.5),N("volumeGainDb","Gain (dB)",0,-96,16,.5),S("audioEncoding","Encoding",["MP3","LINEAR16","OGG_OPUS"],"MP3")],
  "elevenlabs-tts":()=>[A("text","Text to speak"),T("voice_id","ElevenLabs voice ID","Xb7hH8MSUJpSbSDYk0k2","Use the voice ID in the official catalog.",true),...voiceFields()],
- "qwen3-tts-flash":()=>[A("text","Text to speak","","Maximum 600 characters."),T("voice","Voice ID","","See documented voice choices.",true),T("language_type","Language","Auto")],
- "gemini-3.8-flash-tts":()=>[A("text","Text to speak","","Maximum 5,000 characters. Supports vocal tags."),T("voice","Voice ID","","See documented voice choices.",true),T("style","Delivery direction","","Up to 200 characters, e.g. calmly, emphasizing key words.")],
+ "qwen3-tts-flash":()=>[A("text","Text to speak","","Maximum 600 characters."),T("voice","Voice ID","","See documented voice choices.",true),S("language_type","Language",["Auto","Chinese","English","Spanish","Russian","Italian","French","Korean","Japanese","German","Portuguese"],"Auto")],
+ "gemini-3.8-flash-tts":()=>[A("text","Text to speak","","Maximum 5,000 characters. Supports vocal tags."),S("voice","Voice",["Achernar","Achird","Algenib","Algieba","Alnilam","Aoede","Autonoe","Callirrhoe","Charon","Despina","Enceladus","Erinome","Fenrir","Gacrux","Iapetus","Kore","Laomedeia","Leda","Orus","Puck","Pulcherrima","Rasalgethi","Sadachbia","Sadaltager","Schedar","Sulafat","Umbriel","Vindemiatrix","Zephyr","Zubenelgenubi"],"Kore"),T("style","Delivery direction","","Up to 200 characters, e.g. calmly, emphasizing key words.")],
  "heygen/heygen-voice-1-turbo":()=>[A("text","Text to speak"),S("voice","Voice",heygenVoices,"nadine")],
  "heygen/heygen-voice-1":()=>[A("text","Text to speak"),S("voice","Voice",heygenVoices,"nadine")],
  "bytedance-seed/seed-audio-1-0":()=>[A("text","Text to speak"),F("audioUrl","Optional voice sample","audio/*",false)]
@@ -273,6 +276,7 @@ const catalog=[
  {id:"animate",name:"Animate image",group:"Video",glyph:"▻",desc:"Turn an image into a short video",category:"video",type:"IMAGE_TO_VIDEO",models:["heygen/heygen-video-1"],conversation:true,schema:()=>[F("imageUrl","First frame","image/*"),A("prompt","Describe movement"),S("resolution","Resolution",["480p","768p","2K"],"768p"),N("duration","Seconds",5,5,15),N("seed","Seed (optional)","",0,4294967295),S("prompt_enhancement","Prompt enhancement",["turbo","quality","disabled"],"quality")],doc:ROOT+"ai-for-video/image-to-video/heygen-image-to-video"},
  {id:"advanced",name:"Advanced API",group:"More tools",glyph:"{ }",desc:"Any documented feature, model or parameter",category:"file"}
 ];
+catalog.push({id:"provider",name:"All provider models",group:"More tools",glyph:"▤",desc:"Browse official feature and model documentation with request forms",category:"file"});
 const byId=Object.fromEntries(catalog.map(t=>[t.id,t]));
 function render(){
   document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===state.tab));
@@ -281,6 +285,7 @@ function render(){
   else if(state.active==="chat")renderChat();
   else if(state.active==="nativechat")renderNativeChat();
   else if(state.active==="advanced")renderAdvanced();
+  else if(state.active==="provider")renderProviderCatalog();
   else if(state.active)renderFeature(byId[state.active]);else renderHome()
 }
 function renderHome(){
@@ -320,9 +325,9 @@ function renderField(def,saved){
   let pair;
   if(def.kind==="select")pair=select(def.label,def.options,v,null,def.hint);
   else if(def.kind==="check")pair=check(def.label,v);
-  else pair=field(def.label,def.kind==="textarea"?"textarea":def.kind==="number"?"number":"text",v,{...def});
+  else pair=field(def.label,def.kind==="textarea"?"textarea":def.kind==="number"?"number":"text",def.valueType==="json"&&typeof v!=="string"?JSON.stringify(v,null,2):v,{...def});
   const [box,input]=pair;
-  return {...def,box,input,get:()=>def.kind==="check"?input.checked:def.kind==="number"?input.value===""?undefined:Number(input.value):input.value.trim()}
+  return {...def,box,input,get:()=>{if(def.kind==="check")return input.checked;if(def.kind==="number")return input.value===""?undefined:Number(input.value);const v=input.value.trim();if(def.valueType==="boolean")return v===""?undefined:v==="true";if(def.valueType==="json")return v===""?undefined:JSON.parse(v);return v}}
 }
 function validateFeature(spec,prompt,model){
   if(prompt.size&&model.startsWith("gpt-image")&&!model.startsWith("gpt-image-1")){
@@ -355,7 +360,7 @@ function renderFeature(spec){
   const [asyncBox,asyncCheck]=check("Track long generation as an asynchronous job",stored.async??(spec.category==="video"||spec.category==="image"));
   const advanced=el("details",{},[el("summary",{text:"Advanced model parameters"})]);
   const [extraBox,extra]=field("Additional promptObject JSON","textarea",stored.extra||"{}",{rows:4,hint:"Optional documented parameters. Overrides form values; check the model documentation."});
-  advanced.append(extraBox,button("Model documentation",()=>docs(spec.doc||FEATURE_DOC),"small"),button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"));
+  advanced.append(extraBox,button("Model documentation",()=>docs(spec.doc||FEATURE_DOC),"small"),button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),...(!spec.generated?[button("Browse all documented models",()=>{state.providerGroup=spec.type;activate("provider")},"small")]:[]));
   function rebuild(){fields=spec.schema(modelInput.value).map(d=>renderField(d,stored.model===modelInput.value?getDeep(stored.values||{},d.key):undefined));fieldsBox.replaceChildren(...fields.map(f=>f.box))}
   modelInput.addEventListener("change",rebuild);rebuild();
   if(spec.category==="video")form.append(note("Video generation can consume a large share of your credit allowance. Review the credit calculator before generating."));
@@ -378,7 +383,7 @@ function renderFeature(spec){
       for(const [f,x] of fileValues){status.textContent="Preparing "+f.label.toLowerCase()+"…";const val=await resolveFile(x,f);if(val!==undefined)setDeep(p,f.key,val)}
       Object.assign(p,e);validateFeature(spec,p,modelInput.value);
       const body={type:spec.type,model:modelInput.value,promptObject:p};
-      if(asyncCheck.checked)body.async=true;if(spec.conversation)body.conversationId=spec.type;
+      if(asyncCheck.checked)body.async=true;if(spec.conversation)body.conversationId=spec.conversation===true?spec.type:spec.conversation;
       status.textContent="";await runFeature(spec,body,out)
     }catch(e){status.className="error";status.textContent=e.message}
     finally{run.disabled=false;state.busy=false}
@@ -557,6 +562,124 @@ function renderSettings(){
   main.append(panel(el("h2",{text:"Application"}),themeBox,confirmBox,autoBox,histBox,pollBox,el("p",{class:"hint",text:"Downloads: Download/AI Toolbox. Media links can expire; save files you want to keep."}),button("Refresh hosted interface",()=>{if(state.busy){alert("Finish the current request before refreshing.");return}if(confirm("Reload the latest interface from GitHub?"))bridge("refresh").catch(e=>alert(e.message))}),el("p",{class:"hint",text:"Wrapper "+(state.info.version||"unknown")+" • Interface "+(state.info.source||"browser preview")}),button("Reset tool defaults",()=>{if(confirm("Reset all saved model and generation defaults?")){settings={...DEFAULTS};presets={};save("toolbox.settings",settings);save("toolbox.presets",presets);localStorage.removeItem("toolbox.chatopts");render()}},"small"),button("Official API documentation",()=>docs(ROOT+"openai-compatible"),"small")));
   main.append(note("Uploads and prompts are sent to 1min.AI and its selected model provider. Keep sensitive client files out unless permitted. The key itself is not stored in web settings."))
 }
+
+const providerGroups=[
+ ["Image generation","IMAGE_GENERATOR","ai-for-image/image-generator/image-generator-tag"],["Image editing","IMAGE_EDITOR","ai-for-image/image-text-editor/image-text-editor-tag"],["Image variations","IMAGE_VARIATOR","ai-for-image/image-variator/image-variator-tag"],["Upscaling","IMAGE_UPSCALER","ai-for-image/image-upscaler/image-upscaler-tag"],["Image to prompt","","ai-for-image/image-to-prompt/image-to-prompt-tag"],["Image analysis","","ai-for-image/image-analysis/image-analysis-tag"],["Extend image","","ai-for-image/image-extender/image-extender-tag"],["Remove background","BACKGROUND_REMOVER","ai-for-image/background-remover/background-remover-tag"],["Replace background","BACKGROUND_REPLACER","ai-for-image/background-replacer/background-replacer-tag"],["Remove text","","ai-for-image/text-remover/text-remover-tag"],["Remove object","","ai-for-image/object-remover/bria-eraser"],["Search and replace","","ai-for-image/search-and-replace/search-and-replace-tag"],["Mask editing","","ai-for-image/image-mask-editor/image-mask-editor-tag"],["Face swap","FACE_SWAPPER","ai-for-image/face-swapper/dzine-face-swapper"],["3D image","","ai-for-image/3d-image-generator/3d-image-generator-tag"],["Sketch to image","","ai-for-image/sketch-to-image/sketch-to-image-tag"],["Speech generation","TEXT_TO_SPEECH","ai-for-audio/text-to-speech/openai"],["Speech recognition","SPEECH_TO_TEXT","ai-for-audio/speech-to-text/speech-to-text-tag"],["Voice cloning","VOICE_CLONING","ai-for-audio/voice-cloning/elevenlabs-voice-cloning"],["Audio translation","","ai-for-audio/audio-translator/audio-translator-tag"],["Sound effects","","ai-for-audio/text-to-sound/text-to-sound-tag"],["Music generation","","ai-for-audio/music-generator/music-generator-tag"],["Voice design","","ai-for-audio/voice-design/voice-design-tag"],["Voice isolation","","ai-for-audio/voice-isolator/voice-isolator-tag"],["Audio generation","","ai-for-audio/audio-generation/audio-generation-tag"],["Audio inpaint","","ai-for-audio/audio-inpaint/audio-inpaint-tag"],["Voice changer","","ai-for-audio/voice-changer/voice-changer-tag"],["Text to video","TEXT_TO_VIDEO","ai-for-video/text-to-video/text-to-video-tag"],["Image to video","IMAGE_TO_VIDEO","ai-for-video/image-to-video/image-to-video-tag"],["YouTube summary","","ai-for-video/youtube-summarizer/youtube-summarizer-tag"],["YouTube transcription","","ai-for-video/youtube-transcriber/youtube-transcriber-tag"],["YouTube translation","","ai-for-video/youtube-translator/youtube-translator-tag"],["Caption generator","","ai-for-video/caption-generator/caption-generator-tag"],["Video face swap","","ai-for-video/video-face-swap/video-face-swap-tag"],["Writing","","ai-for-writing/"],["Coding","","ai-for-code/"]];
+function docPath(url){try{const u=new URL(url,ROOT);return u.origin==="https://docs.1min.ai"&&/^\/docs\/api\/[A-Za-z0-9._/-]+$/.test(u.pathname)&&!u.pathname.includes("..")?u.pathname:null}catch{return null}}
+function docLinks(doc,prefix){
+  const links=new Map();
+  for(const anchor of doc.querySelectorAll("a[href]")){
+    const path=docPath(anchor.getAttribute("href"));if(!path||!path.startsWith(prefix)||path===prefix)continue;
+    const name=(anchor.textContent||"").trim().replace(/\s+/g," ");
+    if(!name||name.length>150||/^(previous|next|skip|api reference)$/i.test(name))continue;
+    const label=name.replace(/^📄️?\s*/,"").replace(/^(Previous|Next)\s+/i,"");
+    if(!links.has(path)||label.length<links.get(path).length)links.set(path,label)
+  }
+  return [...links].map(([path,label])=>({path,label})).sort((a,b)=>a.label.localeCompare(b.label))
+}
+async function readDoc(path){const value=await bridge("readDocs",{path});if(typeof value!=="string")throw new Error("No documentation returned.");return new DOMParser().parseFromString(value,"text/html")}
+function extractBodies(text){
+  const found=[];
+  if(!/api\/features/.test(text))return found;
+  for(let i=0;i<text.length;i++){
+    if(text[i]!=="{")continue;
+    let depth=0,quote=false,escape=false,end=i;
+    for(;end<text.length;end++){
+      const c=text[end];if(quote){if(escape)escape=false;else if(c==="\\")escape=true;else if(c==='"')quote=false;continue}
+      if(c==='"'){quote=true;continue}if(c==="{")depth++;else if(c==="}"&&--depth===0)break
+    }
+    try{const b=JSON.parse(text.slice(i,end+1));if(b&&/^[A-Z][A-Z_0-9]{1,100}$/.test(b.type)&&typeof b.model==="string"&&/^[a-zA-Z0-9._/-]{1,150}$/.test(b.model)&&b.promptObject&&typeof b.promptObject==="object"&&!Array.isArray(b.promptObject)){found.push(b);i=end}}catch{}
+  }
+  return found
+}
+const safeParam=k=>/^[a-zA-Z][a-zA-Z0-9_.]{0,100}$/.test(k)&&!k.split(".").some(x=>["constructor","prototype","__proto__"].includes(x));
+function documentedFields(doc,sample){
+  const map=new Map();
+  for(const table of doc.querySelectorAll("article table, main table")){
+    const header=Array.from(table.querySelectorAll("thead th")).map(x=>x.textContent.trim().toLowerCase());
+    const pi=header.findIndex(x=>/^parameter|^field/.test(x)),ti=header.findIndex(x=>x==="type"),di=header.findIndex(x=>x==="description"),ri=header.findIndex(x=>x==="required"),dvi=header.findIndex(x=>x==="default");
+    if(pi<0||ti<0||di<0)continue;
+    for(const tr of table.querySelectorAll("tbody tr")){
+      const td=Array.from(tr.querySelectorAll("td"));if(td.length<=Math.max(pi,ti,di))continue;
+      const key=td[pi].textContent.trim().replace(/^\x60|\x60$/g,""),type=td[ti].textContent.trim().toLowerCase();
+      if(!safeParam(key)||["type","model","promptObject","conversationId","async","uuid","status","userId","teamId","teamUser","createdAt","metadata","aiRecord","aiRecordDetail","temporaryUrl","resultObject","responseObject","additionalData"].includes(key))continue;
+      if(!/^(string|number|integer|boolean|array|object|float|int|double)/.test(type))continue;
+      const desc=td[di].textContent.trim().slice(0,350),required=ri>=0&&/^(yes|true|✔|required)/i.test(td[ri]?.textContent.trim()||"");
+      let value=dvi>=0?(td[dvi]?.textContent.trim()||""):"";
+      if(/^(none|random|auto|n\/a|[-–—])$/i.test(value)&&value!=="Auto")value="";
+      const optionNodes=Array.from(td[di].querySelectorAll("code")).map(x=>x.textContent.trim()).filter(v=>v&&v.length<80);
+      const opts=/\b(one of|must be one of|options|either|supported values)\b/i.test(desc)&&optionNodes.length>1?Array.from(new Set(optionNodes)):[];
+      if(map.has(key)&&!Object.prototype.hasOwnProperty.call(sample,key))continue;
+      map.set(key,{key,type,desc,required,value,opts})
+    }
+  }
+  function flatten(o,prefix=""){for(const [k,v] of Object.entries(o||{})){const key=prefix+k;if(!safeParam(key))continue;if(v&&typeof v==="object"&&!Array.isArray(v)){flatten(v,key+".");continue}const x=map.get(key)||{key,type:Array.isArray(v)?"array":typeof v,desc:"From the documented request example.",required:true,value:"",opts:[]};x.sample=v;map.set(key,x)}}
+  flatten(sample);
+  for(const k of [...map.keys()])if([...map.keys()].some(x=>x.startsWith(k+".")))map.delete(k);
+  return [...map.values()].filter(x=>!/^(\bresult\b|response|userAvatar|userName|usedCredit|creditLimit|feedback|rating|updatedAt|createdBy|updatedBy)/.test(x.key));
+}
+function catalogField(p){
+  const label=p.key.replace(/\./g," / ").replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," ").replace(/^./,c=>c.toUpperCase());
+  const key=p.key,kind=p.type,desc=p.desc||"",required=p.required;
+  const value=p.sample??p.value??"";
+  const mime=/image|mask|photo|frame/i.test(key)?"image/*":/audio|sound|voice_sample|reference_voice/i.test(key)?"audio/*":/video/i.test(key)?"video/*":"*/*";
+  if(/(url|path|reference|asset|file|mask|image|audio|video|frame)/i.test(key)&&(/(asset key|asset path|file path|upload|asset api|image url|audio url|video url|path returned)/i.test(desc)||typeof value==="string"&&/^(development\/|images\/|audios\/|videos\/|https:\/\/)/.test(value)||Array.isArray(value)&&value.some(v=>typeof v==="string"&&/^(development\/|images\/|audios\/|videos\/)/.test(v)))&&!/youtube|website|webpage/i.test(key)){
+    return F(key,label,mime,required,kind.includes("[]")||kind==="array"||Array.isArray(value))
+  }
+  if(/boolean/.test(kind))return {...S(key,label,[["","Provider default"],["true","Yes"],["false","No"]],typeof value==="boolean"?String(value):/^(true|false)$/.test(String(value))?String(value):"",desc),valueType:"boolean",required};
+  if(/number|integer|float|int|double/.test(kind)){
+    const n=Number(value);return {...N(key,label,value!==""&&Number.isFinite(n)?n:"",undefined,undefined,/integer|^int$/.test(kind)?1:"any",desc),required}
+  }
+  if(kind.includes("[]")||kind==="array"||kind==="object"||Array.isArray(value))return {...A(key,label,value===""?"":typeof value==="string"?value:JSON.stringify(value,null,2),desc,required),valueType:"json"};
+  if(p.opts?.length){const options=required?p.opts:["",...p.opts];return {...S(key,label,options,options.includes(String(value))?String(value):required?options[0]:"",desc),required}}
+  if(/prompt|text|instruction|script|description|content|lyrics/i.test(key))return A(key,label,"",desc,required);
+  return T(key,label,typeof value==="string"?value:"",desc,required)
+}
+function catalogCategory(body,path){
+  if(/TRANSCRIB|SPEECH_TO_TEXT|TRANSLAT|SUMMARI|IMAGE_ANALYSIS|IMAGE_TO_PROMPT|WRIT|CODE|CAPTION/.test(body.type))return "text";
+  if(/ai-for-image/.test(path))return "image";
+  if(/ai-for-audio/.test(path))return "audio";
+  if(/ai-for-video/.test(path))return "video";return "file"
+}
+function renderProviderCatalog(){
+  const main=$("#main");main.replaceChildren(heading(byId.provider),note("Browse current official model pages. Request forms are generated from published examples and parameter tables. Verify generated fields against the model page; the provider may have additional conditions. No requests are submitted until you press Generate."));
+  const initial=providerGroups.find(x=>state.providerGroup&&x[1]===state.providerGroup)||providerGroups[0];
+  const [groupBox,group]=select("Feature",providerGroups.map(x=>[x[2],x[0]]),initial[2]);
+  const area=panel(),status=el("p",{class:"hint"});
+  let serial=0;
+  async function loadGroup(){
+    const seq=++serial,base=docPath(group.value),prefix=base.slice(0,base.lastIndexOf("/")+1);
+    area.replaceChildren();status.textContent="Reading official model catalog…";
+    try{
+      const d=await readDoc(base);if(seq!==serial)return;
+      const list=docLinks(d,prefix);if(!list.some(x=>x.path===base))list.unshift({path:base,label:d.querySelector("h1")?.textContent.trim()||"Feature documentation"});
+      const search=el("input",{type:"search",placeholder:"Search provider models"}),items=el("div");
+      area.append(search,items);
+      const draw=()=>{items.replaceChildren(...list.filter(x=>(x.label+" "+x.path).toLowerCase().includes(search.value.toLowerCase())).map(x=>el("div",{class:"item"},[el("strong",{text:x.label}),el("div",{class:"toolbar"},[button("Load model form",()=>loadModel(x.path,x.label),"small"),button("Documentation",()=>docs("https://docs.1min.ai"+x.path),"small")])])))};
+      search.addEventListener("input",draw);draw();status.textContent=list.length+" documented pages found.";
+    }catch(e){if(seq===serial){status.textContent=e.message;area.append(button("Open official documentation",()=>docs("https://docs.1min.ai"+base),"small"),button("Use Advanced API",()=>activate("advanced"),"small"))}}
+  }
+  async function loadModel(path,label){
+    const seq=++serial;status.textContent="Reading "+label+"…";
+    try{
+      const d=await readDoc(path);if(seq!==serial)return;
+      const bodies=[];for(const pre of d.querySelectorAll("pre"))for(const b of extractBodies(pre.textContent)){if(!bodies.some(x=>x.type===b.type&&x.model===b.model&&x.promptObject.task_type===b.promptObject.task_type))bodies.push(b)}
+      if(!bodies.length){status.textContent="No static request example was found. Open its documentation or use Advanced API.";return}
+      area.replaceChildren(el("h2",{text:label}));
+      for(const body of bodies){
+        const name=body.model+(body.promptObject.task_type?" / "+body.promptObject.task_type:"");
+        const use=button("Use "+name,()=>{
+          const id="provider:"+path+":"+name,spec={id,name:label,group:"More tools",desc:name+" • fields generated from the provider's published example",category:catalogCategory(body,path),type:body.type,models:[body.model],schema:()=>documentedFields(d,body.promptObject).map(catalogField),conversation:typeof body.conversationId==="string"&&body.conversationId===body.type?body.conversationId:false,doc:"https://docs.1min.ai"+path,generated:true};
+          byId[id]=spec;activate(id)
+        },"primary");
+        area.append(el("div",{class:"item"},[use,el("details",{},[el("summary",{text:"Example request"}),el("pre",{text:JSON.stringify(body,null,2)})])]))
+      }
+      area.append(button("Back to model list",loadGroup,"small"),button("Documentation",()=>docs("https://docs.1min.ai"+path),"small"));status.textContent=bodies.length+" request example(s)."
+    }catch(e){if(seq===serial)status.textContent=e.message}
+  }
+  group.addEventListener("change",loadGroup);main.append(panel(groupBox,button("Browse models",loadGroup,"primary"),status,button("API documentation",()=>docs(CHAT_DOC),"small"),button("Advanced API",()=>activate("advanced"),"small")),area);loadGroup()
+}
+
 // Requests that were in-flight when the app closed cannot be retried safely.
 for(const j of jobs)if(j.status==="SUBMITTING")j.status="UNKNOWN";
 storeJobs();render();info().then(async()=>{await window.refreshShared();if(state.info.keySet&&!models.length){try{await refreshModels();if(!state.active&&state.tab==="tools")render()}catch{}}});
