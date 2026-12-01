@@ -2,6 +2,9 @@
   "functions": {
     "api/generate.mjs": {
       "maxDuration": 150
+    },
+    "api/toolbox.mjs": {
+      "maxDuration": 150
     }
   }
 }
