@@ -47,12 +47,19 @@ details{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}summar
 .file span{overflow-wrap:anywhere}
 .tool:hover{border-color:var(--accent)}
 @media(min-width:1000px){main{max-width:1120px}.head,.tabs{max-width:1120px}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+.credit-strip{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;align-items:center;width:100%;max-width:1120px;margin:8px auto 0;padding:7px 10px;min-height:32px;background:var(--surface);font-size:12px;text-align:left}
+.credit-main{color:var(--accent);font-weight:650}.credit-secondary,.credit-last{color:var(--muted)}
+.credit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.credit-stat{padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.credit-value{font-size:18px;font-weight:730;overflow-wrap:anywhere;margin:4px 0}
+@media(max-width:380px){.credit-grid{grid-template-columns:1fr}.credit-strip{font-size:11px}}
 </style>
 </head>
 <body>
 <!-- AI_TOOLBOX_BRIDGE_V1 -->
 <header><div class="head"><div class="brand">AI Toolbox</div><span id="keyState" class="hint">Checking key…</span><button class="small" id="gear" aria-label="Settings">Settings</button></div>
-<div class="tabs" id="tabs"><button data-tab="tools" class="active">Tools</button><button data-tab="jobs">History</button><button data-tab="settings">Settings</button></div></header>
+<div class="tabs" id="tabs"><button data-tab="tools" class="active">Tools</button><button data-tab="jobs">History</button><button data-tab="credits">Credits</button><button data-tab="settings">Settings</button></div><button type="button" id="creditStrip" class="credit-strip" aria-label="Open credit tracker"></button></header>
 <main id="main" aria-live="polite"></main>
 <script>
 "use strict";
@@ -68,6 +75,125 @@ const DEFAULTS={model:"gpt-6.2-sol",effort:"",temperature:"",top_p:"",maxTokens:
 let settings={...DEFAULTS,...load("toolbox.settings",{})};
 let jobs=load("toolbox.jobs",[]),models=load("toolbox.models",[]),presets=load("toolbox.presets",{}),favorites=load("toolbox.favorites",[]);
 let state={tab:"tools",active:null,info:{},shared:[],chat:[],busy:false,jobBusy:new Set(),query:"",status:""};
+
+const CREDIT_KEY="toolbox.credit-tracker.v1";
+const creditNumber=n=>typeof n==="number"&&Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER;
+const creditFmt=n=>creditNumber(n)?n.toLocaleString(undefined,{maximumFractionDigits:2}):"Not reported";
+const EMPTY_CREDITS=()=>({member:null,baseline:null,entries:{},last:null,rates:{},storageError:false});
+let credits={...EMPTY_CREDITS(),...load(CREDIT_KEY,{})};
+function creditState(){return credits}
+function saveCredits(){
+  credits.storageError=false;
+  if(!save(CREDIT_KEY,credits))credits.storageError=true;
+  updateCreditBar();
+}
+function accountSnapshot(record,observedAt=Date.now()){
+  const u=record?.teamUser;
+  if(!u||!creditNumber(u.creditLimit)||!creditNumber(u.usedCredit))return null;
+  const t=Date.parse(u.updatedAt||"");
+  return {limit:u.creditLimit,used:u.usedCredit,remaining:Math.max(0,u.creditLimit-u.usedCredit),
+    updatedAt:Number.isFinite(t)?t:null,observedAt};
+}
+function captureMember(record,observedAt=Date.now(),recovered=false){
+  const next=accountSnapshot(record,observedAt);if(!next)return null;
+  const old=credits.member;
+  // A historical result is not a live balance lookup; don't let older or undated recovered records override a known newer snapshot.
+  if(old&&((next.updatedAt!==null&&old.updatedAt!==null&&next.updatedAt<old.updatedAt)||
+    (recovered&&next.updatedAt===null)))return next;
+  credits.member=next;saveCredits();return next
+}
+function exactRecordCharge(record){
+  // Processing records may describe a reservation rather than the final charge.
+  if(!["SUCCESS","FAILURE","FAILED"].includes(String(record?.status||"").toUpperCase()))return undefined;
+  return creditNumber(record?.metadata?.credit)?record.metadata.credit:undefined
+}
+function estimateChatCharge(model,usage){
+  const rate=credits.rates?.[model];
+  if(!rate||!creditNumber(rate.input)||!creditNumber(rate.output)||
+    !creditNumber(usage?.prompt_tokens)||!creditNumber(usage?.completion_tokens))return undefined;
+  const value=(usage.prompt_tokens*rate.input+usage.completion_tokens*rate.output)/1000;
+  return creditNumber(value)?value:undefined
+}
+function chargeInfo(job){
+  if(creditNumber(job.credit)&&(!["PROCESSING","SUBMITTING","UNKNOWN"].includes(job.status)||job.creditFinal===true))return {kind:"reported",amount:job.credit};
+  if(job.status==="SUCCESS"&&creditNumber(job.creditEstimate))return {kind:"estimated",amount:job.creditEstimate};
+  return {kind:["PROCESSING","SUBMITTING"].includes(job.status)?"pending":"unknown",amount:null}
+}
+function updateCreditJob(job){
+  if(!job.creditTracked)return; // Recovering a historical record must not count as a new generation.
+  const info=chargeInfo(job);
+  const summary={id:job.id,recordId:job.recordId||null,model:job.model,title:job.title,created:job.created,status:job.status,...info};
+  const old=credits.entries[job.id];
+  if(credits.baseline&&job.created>=credits.baseline.at){
+    if(Object.keys(credits.entries).length<2000||old)credits.entries[job.id]=summary;
+    else credits.baseline.overflow=true;
+  }
+  if(!credits.last||job.created>=credits.last.created||credits.last.id===job.id)credits.last=summary;
+  saveCredits()
+}
+function walletSummary(){
+  if(!credits.baseline)return null;
+  const entries=Object.values(credits.entries), sums={reported:0,estimated:0,unknown:0,pending:0};
+  for(const e of entries){
+    if(e.kind==="reported"||e.kind==="estimated"){if(creditNumber(e.amount))sums[e.kind]+=e.amount;else sums.unknown++}
+    else if(e.kind==="pending")sums.pending++;else sums.unknown++
+  }
+  const amount=credits.baseline.amount-sums.reported-sums.estimated;
+  return {...sums,amount:Math.max(0,amount),complete:!credits.baseline.overflow&&!sums.unknown&&!sums.pending&&Number.isFinite(amount)&&amount>=0}
+}
+function creditLabel(info){
+  return info.kind==="reported"?creditFmt(info.amount)+" credits reported":
+    info.kind==="estimated"?"~"+creditFmt(info.amount)+" credits estimated":
+    info.kind==="pending"?"Charge pending":"Charge not reported"
+}
+function updateCreditBar(){
+  const strip=$("#creditStrip");if(!strip)return;
+  const last=credits.last,m=credits.member,w=walletSummary();
+  const left=w&&w.complete?"Wallet est. "+creditFmt(w.amount):w?"Wallet estimate incomplete":"Wallet unavailable";
+  const member=m?"Member left "+creditFmt(m.remaining):"Member limit not reported";
+  const right=last?"Last: "+creditLabel(last):"Last: no requests";
+  strip.replaceChildren(el("span",{class:"credit-main",text:left}),el("span",{class:"credit-secondary",text:member}),el("span",{class:"credit-last",text:right}));
+  strip.title="Open Credits for billing details; balances are not live wallet queries.";
+}
+function billLink(){return el("a",{href:"https://app.1min.ai/billing-usage",target:"_blank",rel:"noopener noreferrer",referrerpolicy:"no-referrer",class:"result-link",text:"Open 1min.AI Billing & Usage"})}
+function renderCredits(){
+  const main=$("#main");main.replaceChildren(el("h1",{text:"Credits"}),el("p",{class:"muted",text:"Reported charges, member allowance and optional wallet estimate. No additional paid calls."}));
+  const w=walletSummary(),m=credits.member;
+  const last=credits.last;
+  const stat=(label,value,detail)=>el("div",{class:"credit-stat"},[el("div",{class:"hint",text:label}),el("div",{class:"credit-value",text:value}),el("div",{class:"hint",text:detail})]);
+  main.append(panel(el("h2",{text:"Credit overview"}),el("div",{class:"credit-grid"},[
+    stat("Actual wallet balance","Not exposed by API","Use Billing & Usage for the authoritative balance."),
+    stat("Local wallet estimate",w?(w.complete?creditFmt(w.amount):"Incomplete"):"Not set",w?(w.unknown||w.pending?w.unknown+" unreported and "+w.pending+" pending generation(s).":w.complete?"Based on your manually entered balance and tracked charges.":"Reconcile your wallet balance to start again."):"Set a starting balance below."),
+    stat("Member allowance remaining",m?creditFmt(m.remaining):"Not reported",m?"From native API member counters; not your shared wallet.":"Will populate when a response contains teamUser."),
+    stat("Last generation",last?creditLabel(last):"No requests yet",last?last.model:"Reported cost when supplied; tokens otherwise.")
+  ]),billLink(),note("Member limits reset monthly. Credit top-ups, daily login rewards, activity in Pongbot/Tasker, and other devices are not captured by this browser's wallet estimate.")));
+  if(m)main.append(panel(el("h2",{text:"Last reported member allowance"}),el("p",{class:"answer",text:"Limit: "+creditFmt(m.limit)+"\nUsed: "+creditFmt(m.used)+"\nRemaining: "+creditFmt(m.remaining)}),el("p",{class:"hint",text:"Response received "+new Date(m.observedAt).toLocaleString()+(m.updatedAt!==null?"; provider member record updated "+new Date(m.updatedAt).toLocaleString():"; provider update time not supplied")+". This may be stale or reflect a reservation."})));
+  const [balanceBox,balance]=field("Current wallet balance from Billing & Usage","number",credits.baseline?.amount??"",{min:0,step:"any",placeholder:"Enter actual balance"});
+  const status=el("p",{class:"hint"});
+  main.append(panel(el("h2",{text:"Track your wallet locally"}),note("Enter the real current balance after any pending jobs settle. This starts a new tracking period, not a new subscription month."),billLink(),balanceBox,
+    button("Set / reconcile balance",()=>{
+      if(state.busy||jobs.some(j=>["PROCESSING","SUBMITTING"].includes(j.status))){status.textContent="Wait until all pending generations settle before reconciling.";return}
+      const v=balance.value.trim()===""?NaN:Number(balance.value);if(!creditNumber(v)){status.textContent="Enter a nonnegative credit balance.";return}
+      credits.baseline={amount:v,at:Date.now()};credits.entries={};saveCredits();renderCredits();
+    },"primary"),button("Clear wallet estimate",()=>{credits.baseline=null;credits.entries={};saveCredits();renderCredits()},"small"),status,
+    ...(w?[el("p",{class:"metric",text:"Starting balance: "+creditFmt(credits.baseline.amount)+" on "+new Date(credits.baseline.at).toLocaleString()}),
+      el("p",{class:"metric",text:"Reported generation charges: "+creditFmt(w.reported)+" • Estimated charges: "+creditFmt(w.estimated)}),
+      el("p",{class:"metric",text:"Unreported: "+w.unknown+" • Pending: "+w.pending}),
+      !w.complete?note("A reliable current estimate cannot be calculated from these incomplete charges. Check Billing & Usage and reconcile."):note("Estimate covers only tracked generations in this browser since the baseline. It may differ from your actual balance.")]:[])));
+  const [modelBox,model]=select("Model",modelOptions(),settings.model);
+  const [inBox,input]=field("Credits per 1,000 input tokens","number","",{min:0,step:"any",placeholder:"Verified rate"});
+  const [outBox,output]=field("Credits per 1,000 output tokens","number","",{min:0,step:"any",placeholder:"Verified rate"});
+  const rateStatus=el("p",{class:"hint"});
+  function showRate(){const rate=credits.rates[model.value];input.value=rate?.input??"";output.value=rate?.output??""}
+  model.addEventListener("change",showRate);showRate();
+  main.append(panel(el("h2",{text:"Optional chat estimates"}),note("The compatible chat API does not disclose billed credits. If you know the rates for a model, enter them here. Future chat costs are estimated from actual input/output token counts; reasoning is already included in output. Discounts, included usage and rounding may change the actual charge."),modelBox,inBox,outBox,button("Save model rates",()=>{
+    const a=input.value.trim()===""?NaN:Number(input.value),b=output.value.trim()===""?NaN:Number(output.value);
+    if(!creditNumber(a)||!creditNumber(b)){rateStatus.textContent="Enter two nonnegative rates.";return}
+    credits.rates[model.value]={input:a,output:b};saveCredits();rateStatus.textContent="Rates saved for future chat requests."
+  },"primary"),button("Remove model rates",()=>{delete credits.rates[model.value];saveCredits();showRate();rateStatus.textContent="Rates removed."},"small"),rateStatus));
+  if(credits.storageError)main.append(note("Browser storage is unavailable; this tracker may not survive a reload."));
+}
+
 let seq=0;const pending=new Map();
 
 const WEB_API="https://pongbot-drill-generator.vercel.app/api/toolbox";
@@ -267,6 +393,8 @@ function changeSetting(k,v){settings[k]=v;save("toolbox.settings",settings);docu
 function go(tab){if(state.busy&&tab!=="jobs"){/* active request is not resubmitted */}state.tab=tab;state.active=null;render()}
 function activate(id){state.tab="tools";state.active=id;state.status="";render();window.scrollTo(0,0)}
 $("#gear").onclick=()=>go("settings");
+$("#creditStrip").onclick=()=>go("credits");
+window.addEventListener("storage",e=>{if(e.key===CREDIT_KEY){credits={...EMPTY_CREDITS(),...load(CREDIT_KEY,{})};updateCreditBar();if(state.tab==="credits"&&!state.busy)renderCredits()}});
 $("#tabs").addEventListener("click",e=>{if(e.target.dataset.tab)go(e.target.dataset.tab)});
 function updateKey(){const k=$("#keyState");k.textContent=webMode?(webAccess?(webVerified?"Connected":"Token saved"):"Not connected"):(state.info.keySet?"Key saved":"No API key");k.className=(webMode?!!webAccess:state.info.keySet)?"hint good":"hint"}
 async function info(){try{state.info=await bridge("info");updateKey()}catch{state.info={};updateKey()}}
@@ -287,8 +415,8 @@ function storeJobs(){
   const persisted=jobs.filter(j=>settings.history||j.status==="PROCESSING"||j.status==="SUBMITTING"||j.status==="UNKNOWN").slice(0,80).map(j=>({...j,response:undefined,urls:undefined}));
   return save("toolbox.jobs",persisted)
 }
-function jobUpdate(job,data){Object.assign(job,data);storeJobs();if(state.tab==="jobs")renderJobs()}
-function addJob(title,model,category){const j={id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2),title,model,category,status:"SUBMITTING",created:Date.now()};jobs.unshift(j);storeJobs();return j}
+function jobUpdate(job,data){Object.assign(job,data);updateCreditJob(job);storeJobs();if(state.tab==="jobs")renderJobs();else if(state.tab==="credits")renderCredits()}
+function addJob(title,model,category,creditTracked=true){const j={id:"local-"+Date.now()+"-"+Math.random().toString(36).slice(2),title,model,category,status:"SUBMITTING",created:Date.now(),creditTracked};jobs.unshift(j);updateCreditJob(j);storeJobs();return j}
 function statusText(j){return {SUBMITTING:"Submitting",PROCESSING:"Processing",SUCCESS:"Complete",FAILURE:"Failed",UNKNOWN:"Outcome unknown"}[j.status]||j.status}
 function apiFailure(r){return r?.aiRecordDetail?.resultObject?.message||r?.aiRecordDetail?.resultObject?.error||"Provider reported failure."}
 function validResultURL(value){
@@ -311,7 +439,11 @@ function setRecord(job,raw){
   const r=raw?.aiRecord;
   if(!r){jobUpdate(job,{status:"UNKNOWN",error:"No record was returned. Do not resubmit automatically.",response:raw});return}
   const s=String(r.status||"UNKNOWN").toUpperCase(),status=s==="FAILED"?"FAILURE":s;
-  const update={recordId:r.uuid||job.recordId,status,response:raw,error:undefined,urls:objectURLs(r),credit:typeof r.metadata?.credit==="number"?r.metadata.credit:undefined,usedCredit:r.teamUser?.usedCredit,creditLimit:r.teamUser?.creditLimit,output:resultText(r,job.category)};
+  const update={recordId:r.uuid||job.recordId,status,response:raw,error:undefined,urls:objectURLs(r),output:resultText(r,job.category)};
+  const charge=exactRecordCharge(r);if(charge!==undefined){update.credit=charge;update.creditFinal=true;update.creditEstimate=undefined}
+  const member=captureMember(r,Date.now(),!job.creditTracked);
+  if(member){update.memberSnapshot=member;update.usedCredit=member.used;update.creditLimit=member.limit}
+  // Polling responses often omit metadata and teamUser. Preserve the last reported fields rather than replacing them with undefined.
   if(status==="FAILURE")update.error=apiFailure(r);
   if(status==="SUCCESS"&&!update.output&&!update.urls.length)update.error="No downloadable URL was returned yet. Refresh this record.";
   jobUpdate(job,update)
@@ -343,8 +475,11 @@ function renderResult(job,target){
   target.replaceChildren();
   target.append(el("div",{class:"row"},[el("h2",{class:"grow",text:job.title}),el("span",{class:"badge",text:statusText(job)})]));
   if(job.model)target.append(el("p",{class:"hint",text:job.model}));
-  if(Number.isFinite(job.usedCredit)&&Number.isFinite(job.creditLimit))target.append(el("p",{class:"metric",text:"Account usage reported by provider: "+job.usedCredit.toLocaleString()+" / "+job.creditLimit.toLocaleString()+" credits"}));
-  if(job.credit!==undefined)target.append(el("p",{class:"metric",text:"Reported credits: "+job.credit.toLocaleString()}));
+  const charge=chargeInfo(job);
+  target.append(el("p",{class:"metric",text:"This request: "+creditLabel(charge)}));
+  if(charge.kind==="estimated")target.append(el("p",{class:"hint",text:"Calculated from your saved token rates; not a billed amount."}));
+  if(charge.kind==="unknown"&&job.usage)target.append(el("p",{class:"hint",text:"Compatible chat reports tokens, not credits. Optional model rates are in Credits."}));
+  if(creditNumber(job.usedCredit)&&creditNumber(job.creditLimit))target.append(el("p",{class:"metric",text:"Reported member allowance remaining: "+creditFmt(Math.max(0,job.creditLimit-job.usedCredit))+" (not wallet balance)"}));
   if(job.usage)target.append(el("p",{class:"metric",text:"Tokens: "+(job.usage.prompt_tokens??"?")+" input / "+(job.usage.completion_tokens??"?")+" output (reasoning included)"}));
   if(job.error)target.append(el("p",{class:job.status==="FAILURE"?"error":"hint",text:job.error}));
   if(job.output){target.append(el("div",{class:"answer",text:job.output}),outputButtons(job.output,job.title.toLowerCase().replace(/[^a-z0-9]+/g,"-")+"-"+Date.now()+".txt"))}
@@ -452,7 +587,8 @@ const byId=Object.fromEntries(catalog.map(t=>[t.id,t]));
 function render(){
   document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===state.tab));
   document.body.classList.toggle("light",settings.theme==="light");
-  if(state.tab==="settings")renderSettings();else if(state.tab==="jobs")renderJobs();
+  updateCreditBar();
+  if(state.tab==="settings")renderSettings();else if(state.tab==="jobs")renderJobs();else if(state.tab==="credits")renderCredits();
   else if(state.active==="chat")renderChat();
   else if(state.active==="nativechat")renderNativeChat();
   else if(state.active==="advanced")renderAdvanced();
@@ -623,7 +759,7 @@ function renderChat(){
       if(!choice)throw new Error("No completion choice returned.");
       const reason=choice.finish_reason,refusal=choice.message?.refusal;
       const output=typeof answer==="string"?answer:answer?JSON.stringify(answer,null,2):refusal||"";
-      jobUpdate(j,{status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
+      jobUpdate(j,{status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,creditEstimate:estimateChatCharge(j.model,raw.usage),error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
       if(output&&!refusal){state.chat.push({role:"user",content:text},{role:"assistant",model:modelSel.value,content:output});prompt.value="";save("toolbox.chatdraft","");drawChat()}
       status.className="hint";status.textContent=j.error||"Complete";
       out.replaceChildren();renderResult(j,out);if(settings.autosave&&output)await saveText(output,"chat-"+Date.now()+".txt")
@@ -690,7 +826,7 @@ function renderAdvanced(){
       if(endpoint.value==="/openai/v1/chat/completions"){
         if(!confirm("Submit a paid text request using "+b.model+"?"))return;
         state.busy=true;const j=addJob("Advanced chat",b.model,"text");
-        try{const raw=await req(endpoint.value,b);jobUpdate(j,{status:"SUCCESS",output:raw.choices?.[0]?.message?.content||"",usage:raw.usage,response:raw});renderResult(j,out)}
+        try{const raw=await req(endpoint.value,b);jobUpdate(j,{status:"SUCCESS",output:raw.choices?.[0]?.message?.content||"",usage:raw.usage,creditEstimate:estimateChatCharge(j.model,raw.usage),response:raw});renderResult(j,out)}
         catch(e){jobUpdate(j,{status:"UNKNOWN",error:e.message});renderResult(j,out)}
       }else{await runFeature({name:"Advanced "+(b.type||"request"),category:category.value},b,out,endpoint.value)}
     }catch(e){status.className="error";status.textContent=e.message}
@@ -702,11 +838,12 @@ function renderJobs(){
   const main=$("#main");main.replaceChildren(el("h1",{text:"History & jobs"}),el("p",{class:"muted",text:"Refresh a record instead of repeating a paid generation."}));
   const pendingJobs=jobs.filter(j=>j.status==="PROCESSING"&&j.recordId);
   const [idBox,id]=field("Recover a result by ID","text","",{placeholder:"Paste AI record UUID"});
-  const recover=button("Retrieve result",async()=>{const key=id.value.trim();if(!/^[A-Za-z0-9_-]{1,100}$/.test(key)){alert("Enter a valid record ID.");return}let j=jobs.find(x=>x.recordId===key);if(!j){j=addJob("Recovered result","", "file");jobUpdate(j,{recordId:key,status:"PROCESSING"})}await pollJob(j,1000);renderJobs()},"small");
+  const recover=button("Retrieve result",async()=>{const key=id.value.trim();if(!/^[A-Za-z0-9_-]{1,100}$/.test(key)){alert("Enter a valid record ID.");return}let j=jobs.find(x=>x.recordId===key);if(!j){j=addJob("Recovered result","", "file",false);jobUpdate(j,{recordId:key,status:"PROCESSING"})}await pollJob(j,1000);renderJobs()},"small");
   main.append(panel(idBox,recover,button("Refresh pending jobs",async()=>{for(const j of pendingJobs)await pollJob(j,1000);renderJobs()},"small"),button("Clear finished history",()=>{if(!confirm("Remove completed local records? Downloaded files are not deleted."))return;jobs=jobs.filter(j=>["PROCESSING","UNKNOWN","SUBMITTING"].includes(j.status));storeJobs();renderJobs()},"small danger")));
   if(!jobs.length){main.append(note("No requests yet."));return}
   for(const job of jobs){
     const item=panel(el("div",{class:"job"},[el("div",{class:"grow"},[el("h3",{text:job.title}),el("p",{class:"hint",text:(job.model||"")+" • "+new Date(job.created).toLocaleString()})]),el("span",{class:"badge",text:statusText(job)})]));
+    item.append(el("p",{class:"metric",text:creditLabel(chargeInfo(job))}));
     if(job.error)item.append(el("p",{class:"hint",text:job.error}));
     const display=el("div");
     const show=button("View result",()=>{if(!display.hasChildNodes())renderResult(job,display);else display.replaceChildren()},"small");
@@ -720,7 +857,7 @@ function renderSettings(){
   const keyStatus=el("p",{class:"hint",text:webMode?(webAccess?"Access token saved. Your 1min.AI key is stored on Vercel.":"Connect with the same private access token as Pongbot. No 1min.AI key needed here."):(state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key.")});
   const status=el("p",{class:"hint"});
   const test=button(webMode?"Test connection & refresh models":"Test key & refresh model list",async()=>{test.disabled=true;status.className="busy";status.textContent="Checking connection…";try{const n=await refreshModels();status.className="good";status.textContent="Connected. "+n+" compatible models available.";setTimeout(()=>{if(state.tab==="settings")render()},1300)}catch(e){status.className="error";status.textContent=e.message}finally{test.disabled=false}},"primary");
-  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button(webMode?"Connect / change access token":"Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The model endpoint does not report your credit balance. Generation results sometimes include credit usage; otherwise check 1min.AI."})));
+  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button(webMode?"Connect / change access token":"Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The Credits tab displays reported charges, member allowance and optional wallet estimates. The actual wallet is only available through Billing & Usage."})));
   const choices=modelOptions();const [modelBox,model]=select("Default chat model",choices,settings.model, v=>{changeSetting("model",v);localStorage.removeItem("toolbox.chatopts");render()});
   const [effBox,eff]=select("Default reasoning effort",allEfforts(model.value).map(x=>[x,x||"Provider default"]),settings.effort,v=>{changeSetting("effort",v);localStorage.removeItem("toolbox.chatopts")});
   const [tempBox,temp]=field("Default temperature","number",settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});temp.onchange=()=>{if(temp.checkValidity()){changeSetting("temperature",temp.value);localStorage.removeItem("toolbox.chatopts")}};
@@ -856,7 +993,7 @@ function renderProviderCatalog(){
 }
 
 // Requests that were in-flight when the app closed cannot be retried safely.
-for(const j of jobs)if(j.status==="SUBMITTING")j.status="UNKNOWN";
+for(const j of jobs)if(j.status==="SUBMITTING"){j.status="UNKNOWN";updateCreditJob(j)}
 storeJobs();render();info().then(async()=>{await window.refreshShared();if(state.info.keySet&&!models.length){try{await refreshModels();if(!state.active&&state.tab==="tools")render()}catch{}}});
 if(webMode)webHealth().then(r=>{if(!r.configured){const key=$("#keyState");key.textContent="Backend not configured";key.className="hint error"}}).catch(()=>{});
 </script>
