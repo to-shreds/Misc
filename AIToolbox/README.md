@@ -1,16 +1,26 @@
 # AI Toolbox
-A personal Android toolbox for 1min.AI. The application interface lives in web/index.html. The Android wrapper loads the latest trusted copy from this repository and keeps the API key in native encrypted storage.
 
-## Installation
-The verified v0.2.0 APK build is available under [GitHub Actions](https://github.com/to-shreds/Misc/actions/workflows/ai-toolbox-android.yml). Download the [successful v0.2.0 run](https://github.com/to-shreds/Misc/actions/runs/46538616669), extract the AIToolbox-Android artifact and install AIToolbox-0.2.0.apk. The first sideload build is debug-signed; later native upgrades require a consistent signing key or reinstallation. Android 10 or later is required.
+Browser-first personal toolbox for 1min.AI, with the existing Android wrapper retained as an optional backup.
 
-In the app, open Settings, select Change API key, paste your own 1min.AI key, and refresh the model catalog. The key is not embedded in this repository or HTML. Outputs save to Download/AI Toolbox. Use History to recover asynchronous results rather than submit a duplicate.
+## Open
+https://to-shreds.github.io/Misc/AIToolbox/web/
 
-## Scope
-Chat, document/web chat, image generation/editing/upscale/background tools/face swap, voice cloning, speech generation/transcription, text/image-to-video, and Advanced API. Compatible chat model catalog is fetched live when possible; native media forms cover 44 tool/model combinations (including 26 image generation and nine speech generation models). A provider browser discovers documented request examples across 36 feature groups and generates editable forms; incomplete documentation may require Advanced API. Advanced API accepts documented native feature JSON. Provider capabilities and costs vary; no guaranteed credit estimates.
+1. Select Connect account.
+2. Enter the same private access token used for the Pongbot drill generator, not the 1min.AI API key.
+3. Optionally remember the token on a trusted browser. Otherwise it is retained for the current tab.
+4. Choose a tool or use Settings to refresh the live chat model list.
+
+The shared Vercel project keeps the existing ONEMIN_API_KEY and STUDIO_ACCESS_TOKEN private. Toolbox uses only 1min.AI. It does not fall back to OpenAI or alter the existing Pongbot generator. The browser sends prompts/files to the authenticated backend, which calls the fixed 1min.AI endpoints. API keys are never embedded in the site.
+
+## Tools
+Chat, document/web chat, image generation/editing/upscale/background tools/face swap, voice cloning, speech generation/transcription, text/image-to-video, official model catalog browser, and Advanced API. The compatible chat model list refreshes live; 72-ID fallback, 44 dedicated tool/model combinations, and 36 feature groups for documentation-driven requests are available. Individual model capabilities and documentation may change. History can retrieve an asynchronous record without resubmitting a paid request.
+
+Browser file uploads are limited to 3 MiB per file to account for base64 overhead under Vercel's standard request limit. Supported images may be resized into a separate copy with explicit confirmation. Larger assets already uploaded to 1min.AI can be referenced by their asset keys; the optional Android wrapper also provides its native upload path. Results can be previewed, downloaded through the browser, or opened using the provider's temporary result link. The browser proxy and in-memory file buffer have a 100 MiB output limit; provider links may expire.
+
+Use the browser menu to add the site to the home screen if desired. No installation or separate backend project is required.
+
+## Optional Android backup
+The previously built v0.2.0 APK remains available from the [successful build](https://github.com/to-shreds/Misc/actions/runs/46538616669) and ChatGPT File Library. Its native bridge still uses the locally configured 1min.AI key rather than the Vercel access token. Later HTML updates work with both modes. Debug-signed native upgrades may require reinstalling.
 
 ## Development
-Build using JDK 17, Gradle 8.9 and Android SDK 35:
-    gradle -p AIToolbox/android assembleRelease
-The wrapper is versioned separately from the hosted interface. No API key required for build.
-See HANDOFF.md for verified state, limitations and next steps.
+Canonical UI: web/index.html. Backend: ../pongbot/ai/api/toolbox.mjs in the shared Pongbot Vercel project. Read HANDOFF.md before continuing. Browser and proxy tests: tests/web.test.mjs and tests/browser-web.mjs. Never commit credentials or auto-retry paid requests.
