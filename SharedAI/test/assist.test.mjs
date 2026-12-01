@@ -1,0 +1,16 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {validate,normalize,createHandler} from '../api/assist.mjs';
+const sample={players:[{name:'Mom',team:1},{name:'Dad',team:2},{name:'Scarlett',team:1},{name:'Logan',team:2}],teamNames:['Girls Rule','Girls Drool'],size:'5x9',matchSize:2,turnRule:'always'};
+test('memory contract rejects unsupported size and teams',()=>{assert.ok(validate('arcade-memory',sample));assert.ok(!validate('arcade-memory',{...sample,size:'9x9'}));assert.ok(!validate('arcade-memory',{...sample,players:[{name:'Mom',team:9}]}));});
+test('media contract rejects arbitrary keys and odd dimensions',()=>{assert.ok(validate('media',{settings:{outKind:'mp4',w:1280},summary:'ready'}));assert.ok(!validate('media',{settings:{run:'yes'},summary:'bad'}));assert.ok(!validate('media',{settings:{w:1279},summary:'bad'}));});
+test('document consent required',()=>{assert.throws(()=>normalize({task:'comment-master',instruction:'review',context:'<w:p/>',consent:false}));assert.equal(normalize({task:'comment-master',instruction:'review',context:'<w:p/>',consent:true}).context,'<w:p/>');});
+function mockRes(){return{statusCode:0,value:null,headers:{},setHeader(k,v){this.headers[k]=v;},status(n){this.statusCode=n;return this;},json(v){this.value=v;return this;},end(){return this;}}}
+test('free first, fallback after invalid JSON, authorization before outbound',async()=>{
+ const calls=[];const fetcher=async(url)=>{calls.push(url);return{ok:true,json:async()=>({choices:[{message:{content:calls.length===1?'invalid':JSON.stringify(sample)}}]})}};
+ const env={AI_ACCESS_TOKEN:'test-token-01234567890123456789',OPENROUTER_API_KEY:'test',ONEMIN_API_KEY:'test'};
+ const handler=createHandler({env,fetcher});
+ const body={task:'arcade-memory',instruction:'setup',context:''};
+ const unauthorized=mockRes();await handler({method:'POST',headers:{},body},unauthorized);assert.equal(unauthorized.statusCode,401);assert.equal(calls.length,0);
+ const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},body},res);assert.equal(res.statusCode,200);assert.equal(res.value.provider,'1min.AI');assert.equal(calls.length,2);assert.ok(calls[0].includes('openrouter.ai'));assert.ok(calls[1].includes('1min.ai'));
+});
