@@ -7,6 +7,9 @@ The separate Vercel project `jon-apps-ai` uses linked team environment variables
 - A clean production redeployment removed temporary build-only smoke commands and was verified healthy. No existing Pongbot or Stremio deployments were changed.
 - Next: correct the shared OPENROUTER_API_KEY value in Vercel; redeploy and reverify free-only routing. Do not ask for or log secrets.
 
+## Rotated-key retest (2026-12-01)
+The user rotated the shared OpenRouter key. A fresh production build ran four gateway tests successfully, but the isolated OpenRouter-only synthetic request again returned HTTP 401 (gateway HTTP 502); it did not call 1min.AI. A separate diagnostic verified only nonsecret properties: the injected value is nonempty, does not start with the usual sk-or-v1- prefix, and contains no whitespace. OpenRouter's authenticated /api/v1/key endpoint also returned HTTP 401. No key value was logged or exposed. Diagnostic deployments were followed by clean production deployment dpl_N15UmZQoTVnmwGivmGnMAYaxtFCR, READY; public health returned HTTP 200 with all configuration-presence flags true. Next: verify that the correct raw OpenRouter key is stored in the production-linked shared OPENROUTER_API_KEY variable and that no incorrect override or mapping exists. Then redeploy and retest OpenRouter only.
+
 ## Application changes and release gates
 - Media Tools: AI setup source committed to main in to-shreds/media-tools; production browser acceptance remains outstanding.
 - HTMLTools: Misc/HTMLTools/html_toolbox_v25_ai.html committed; v24 retained. Verify intended launch/index entry and browser behavior.
