@@ -14,3 +14,40 @@ test('free first, fallback after invalid JSON, authorization before outbound',as
  const unauthorized=mockRes();await handler({method:'POST',headers:{},body},unauthorized);assert.equal(unauthorized.statusCode,401);assert.equal(calls.length,0);
  const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},body},res);assert.equal(res.statusCode,200);assert.equal(res.value.provider,'1min.AI');assert.equal(calls.length,2);assert.ok(calls[0].includes('openrouter.ai'));assert.ok(calls[1].includes('1min.ai'));
 });
+
+async function memoryResponse(proposal,instruction){
+ const env={AI_ACCESS_TOKEN:'fixture-token-01234567890123456789',ONEMIN_API_KEY:'fixture'};
+ const fetcher=async()=>({
+  ok:true,
+  json:async()=>({choices:[{message:{content:JSON.stringify(proposal)}}]})
+ });
+ const res=mockRes();
+ await createHandler({env,fetcher})({
+  method:'POST',
+  headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},
+  body:{task:'arcade-memory',instruction,context:'{"turnRule":"miss","size":"4x4"}'}
+ },res);
+ assert.equal(res.statusCode,200);
+ return res.value.result;
+}
+
+test('Memory applies the requested starter and alternates even when the provider used the old turn rule',async()=>{
+ const grouped={
+  ...sample,
+  players:[sample.players[2],sample.players[0],sample.players[1],sample.players[3]],
+  turnRule:'miss'
+ };
+ const result=await memoryResponse(
+  grouped,
+  'Scarlett and mom are Girls Rule, against dad and Logan, who are Girls Drool, alternating turns starting with mom, on the biggest board.'
+ );
+ assert.deepEqual(result,sample);
+ assert.equal(grouped.turnRule,'miss');
+});
+
+test('Memory preserves explicit player order and the original keep-after-match rule',async()=>{
+ const players=[sample.players[2],sample.players[0],sample.players[1],sample.players[3]];
+ const result=await memoryResponse({...sample,players},'Keep playing after a match and play in this order: Scarlett, Mom, Dad, Logan.');
+ assert.deepEqual(result.players,players);
+ assert.equal(result.turnRule,'miss');
+});
