@@ -166,7 +166,7 @@ function renderCredits(){
     stat("Local wallet estimate",w?(w.complete?creditFmt(w.amount):"Incomplete"):"Not set",w?(w.unknown||w.pending?w.unknown+" unreported and "+w.pending+" pending generation(s).":w.complete?"Based on your manually entered balance and tracked charges.":"Reconcile your wallet balance to start again."):"Set a starting balance below."),
     stat("Member allowance remaining",m?creditFmt(m.remaining):"Not reported",m?"From native API member counters; not your shared wallet.":"Will populate when a response contains teamUser."),
     stat("Last generation",last?creditLabel(last):"No requests yet",last?last.model:"Reported cost when supplied; tokens otherwise.")
-  ]),billLink(),note("Member limits reset monthly. Credit top-ups, daily login rewards, activity in Pongbot/Tasker, and other devices are not captured by this browser's wallet estimate.")));
+  ]),billLink(),note("Member limits reset monthly. Credit top-ups, daily login rewards, activity in other apps, and other devices are not captured by this browser's wallet estimate.")));
   if(m)main.append(panel(el("h2",{text:"Last reported member allowance"}),el("p",{class:"answer",text:"Limit: "+creditFmt(m.limit)+"\nUsed: "+creditFmt(m.used)+"\nRemaining: "+creditFmt(m.remaining)}),el("p",{class:"hint",text:"Response received "+new Date(m.observedAt).toLocaleString()+(m.updatedAt!==null?"; provider member record updated "+new Date(m.updatedAt).toLocaleString():"; provider update time not supplied")+". This may be stale or reflect a reservation."})));
   const [balanceBox,balance]=field("Current wallet balance from Billing & Usage","number",credits.baseline?.amount??"",{min:0,step:"any",placeholder:"Enter actual balance"});
   const status=el("p",{class:"hint"});
@@ -200,10 +200,10 @@ const WEB_API="https://pongbot-drill-generator.vercel.app/api/toolbox";
 const WEB_UPLOAD_MAX=3*1024*1024;
 const WEB_DOWNLOAD_MAX=100*1024*1024;
 const webMode=!window.Native;
-const WEB_SESSION_KEY="aitoolbox.web.access.session.v1", WEB_PERSIST_KEY="aitoolbox.web.access.remember.v1";
+const WEB_SESSION_KEY="aitoolbox.web.access.session.v2", WEB_PERSIST_KEY="aitoolbox.web.access.remember.v2";
 const browserFiles=new Map(),browserOutputs=new Map();
 let webAccess="", webVerified=false, tokenDialogOpen=false;
-if(webMode){try{webAccess=sessionStorage.getItem(WEB_SESSION_KEY)||localStorage.getItem(WEB_PERSIST_KEY)||""}catch{}}
+if(webMode){try{sessionStorage.removeItem("aitoolbox.web.access.session.v1");localStorage.removeItem("aitoolbox.web.access.remember.v1");webAccess=sessionStorage.getItem(WEB_SESSION_KEY)||localStorage.getItem(WEB_PERSIST_KEY)||""}catch{}}
 function browserStoreToken(token,remember){
   webAccess=token;webVerified=!!token;
   try{sessionStorage.removeItem(WEB_SESSION_KEY);localStorage.removeItem(WEB_PERSIST_KEY);
@@ -211,7 +211,7 @@ function browserStoreToken(token,remember){
   }catch{}
 }
 async function webFetch(op,args={},token=webAccess){
-  if(!token)throw new Error("Connect in Settings using your Pongbot access token first.");
+  if(!token)throw new Error("Unlock AI Toolbox in Settings using your access code first.");
   let r;
   try{r=await fetch(WEB_API,{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({op,args}),mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(175000)})}
   catch{throw new Error("Could not reach the Toolbox backend. If you submitted a generation, check its history before trying again.")}
@@ -233,7 +233,7 @@ function editWebToken(){
   if(tokenDialogOpen)return Promise.reject(new Error("Connection settings are already open."));
   tokenDialogOpen=true;
   return new Promise(resolve=>{
-    const dialog=el("dialog",{class:"connection-dialog"}),input=el("input",{type:"password",placeholder:"Pongbot access token",autocomplete:"off",autocapitalize:"none",spellcheck:"false"});
+    const dialog=el("dialog",{class:"connection-dialog"}),input=el("input",{type:"password",placeholder:"AI Toolbox access code",autocomplete:"off",autocapitalize:"none",spellcheck:"false"});
     const remember=el("input",{type:"checkbox",checked:false}),status=el("p",{class:"hint"});
     try{remember.checked=!!localStorage.getItem(WEB_PERSIST_KEY)}catch{}
     const finish=()=>{tokenDialogOpen=false;dialog.remove();resolve({keySet:!!webAccess,verified:webVerified,source:"GitHub Pages + Vercel",version:"Web 1.0"})};
@@ -241,13 +241,13 @@ function editWebToken(){
     const clear=button("Disconnect",()=>{browserStoreToken("",false);dialog.close()},"danger");
     const submit=button("Connect",async()=>{
       const token=input.value.trim();
-      if(token.length<32||token.length>505){status.className="error";status.textContent="Enter the same private access token you use for Pongbot (not your 1min.AI key).";return}
+      if(token.length<32||token.length>505){status.className="error";status.textContent="Enter your private AI Toolbox access code, not your 1min.AI key.";return}
       submit.disabled=true;clear.disabled=true;cancel.disabled=true;status.className="hint";status.textContent="Verifying your access token…";
       try{await webFetch("check",{},token);browserStoreToken(token,remember.checked);dialog.close()}
       catch(e){status.className="error";status.textContent=e.message}
       finally{submit.disabled=false;clear.disabled=false;cancel.disabled=false}
     },"primary");
-    dialog.append(el("h2",{text:"Connect AI Toolbox"}),el("p",{class:"muted",text:"Use the same private access token as Pongbot. Your 1min.AI key stays on Vercel."}),el("label",{class:"label",text:"Access token"}),input,el("label",{class:"check"},[remember,el("span",{text:"Remember on this browser"})]),note("Without Remember, your token is retained only for this tab. Remember stores it in browser storage shared by pages on this GitHub Pages origin. Only use it on a trusted device."),status,el("div",{class:"actions"},[cancel,submit]),clear);
+    dialog.append(el("h2",{text:"Connect AI Toolbox"}),el("p",{class:"muted",text:"Enter the private access code for AI Toolbox. No account login is required. Your 1min.AI key stays on Vercel."}),el("label",{class:"label",text:"Access code"}),input,el("label",{class:"check"},[remember,el("span",{text:"Remember on this browser"})]),note("Without Remember, your token is retained only for this tab. Remember stores it in browser storage shared by pages on this GitHub Pages origin. Only use it on a trusted device."),status,el("div",{class:"actions"},[cancel,submit]),clear);
     input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!submit.disabled){e.preventDefault();submit.click()}});
     dialog.addEventListener("close",finish,{once:true});document.body.append(dialog);dialog.showModal();input.focus()
   })
@@ -597,7 +597,7 @@ function render(){
 }
 function renderHome(){
   const main=$("#main");main.replaceChildren(el("h1",{text:"Tools"}),el("p",{class:"muted",text:"Choose a tool. All generations use your 1min.AI account."}));
-  if(webMode&&!webAccess)main.append(panel(el("h2",{text:"Connect once, then create"}),el("p",{class:"muted",text:"Use your existing Pongbot access token. Your 1min.AI key stays securely on Vercel."}),button("Connect account",editKey,"primary")));
+  if(webMode&&!webAccess)main.append(panel(el("h2",{text:"Connect once, then create"}),el("p",{class:"muted",text:"Enter your private AI Toolbox access code. Your 1min.AI key stays securely on Vercel."}),button("Unlock AI Toolbox",editKey,"primary")));
   if(state.shared.length)main.append(note(state.shared.length+" shared item(s) ready to use."));
   const search=el("input",{type:"search",placeholder:"Search tools",class:"search",value:state.query});
   const area=el("div");main.append(search,area);
@@ -854,10 +854,10 @@ function renderJobs(){
 }
 function renderSettings(){
   const main=$("#main");main.replaceChildren(el("h1",{text:"Settings"}));
-  const keyStatus=el("p",{class:"hint",text:webMode?(webAccess?"Access token saved. Your 1min.AI key is stored on Vercel.":"Connect with the same private access token as Pongbot. No 1min.AI key needed here."):(state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key.")});
+  const keyStatus=el("p",{class:"hint",text:webMode?(webAccess?"Access code saved. Your 1min.AI key is stored on Vercel.":"Unlock AI Toolbox with its private access code. No 1min.AI key needed here."):(state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key.")});
   const status=el("p",{class:"hint"});
   const test=button(webMode?"Test connection & refresh models":"Test key & refresh model list",async()=>{test.disabled=true;status.className="busy";status.textContent="Checking connection…";try{const n=await refreshModels();status.className="good";status.textContent="Connected. "+n+" compatible models available.";setTimeout(()=>{if(state.tab==="settings")render()},1300)}catch(e){status.className="error";status.textContent=e.message}finally{test.disabled=false}},"primary");
-  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button(webMode?"Connect / change access token":"Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The Credits tab displays reported charges, member allowance and optional wallet estimates. The actual wallet is only available through Billing & Usage."})));
+  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button(webMode?"Unlock / change access code":"Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The Credits tab displays reported charges, member allowance and optional wallet estimates. The actual wallet is only available through Billing & Usage."})));
   const choices=modelOptions();const [modelBox,model]=select("Default chat model",choices,settings.model, v=>{changeSetting("model",v);localStorage.removeItem("toolbox.chatopts");render()});
   const [effBox,eff]=select("Default reasoning effort",allEfforts(model.value).map(x=>[x,x||"Provider default"]),settings.effort,v=>{changeSetting("effort",v);localStorage.removeItem("toolbox.chatopts")});
   const [tempBox,temp]=field("Default temperature","number",settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});temp.onchange=()=>{if(temp.checkValidity()){changeSetting("temperature",temp.value);localStorage.removeItem("toolbox.chatopts")}};
