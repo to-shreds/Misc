@@ -52,7 +52,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Native UI. No analytics, network calls, thumbnails, or file content reads. */
+/** Native UI. File processing is local; optional AI sends only an explicit typed request. */
 public class MainActivity extends Activity {
     private static final int BG = Color.rgb(13, 17, 23);
     private static final int PANEL = Color.rgb(24, 30, 39);
@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
         if (hasFileAccess()) { updateFolderStatus(); return; }
         new AlertDialog.Builder(this)
             .setTitle("Allow file management")
-            .setMessage("PathShift needs Android's All files access permission to rename files and move folders throughout the location you choose. It works entirely on your device. It does not open file contents or use the internet. Some protected Android folders remain unavailable.")
+            .setMessage("PathShift needs Android's All files access permission to rename files and move folders throughout the location you choose. Normal file operations run on your device and do not open file contents. Optional AI setup sends only the instruction you type. Some protected Android folders remain unavailable.")
             .setNegativeButton("Not now", null)
             .setPositiveButton("Open settings", (d, w) -> {
                 try {
@@ -353,7 +353,68 @@ public class MainActivity extends Activity {
             tab.setOnClickListener(v -> chooseMode(next));
         }
         parent.addView(tabs, spacing(dp(13), dp(12)));
+        Button ai=smallButton("AI setup",false);
+        parent.addView(ai,spacing(0,dp(10)));
+        ai.setOnClickListener(v->showAiSetup());
     }
+    private void showAiSetup() {
+        LinearLayout fields=vertical();
+        fields.setPadding(dp(18),dp(8),dp(18),dp(8));
+        TextView notice=new TextView(this);
+        notice.setText("Only your typed instruction is sent to the external AI providers. Do not include sensitive filenames or confidential information. Files, folders and scan results stay on this device. Review the proposal and use the normal Preview and Save controls.");
+        fields.addView(notice);
+        EditText request=new EditText(this);
+        request.setHint("Describe the rename or sorting rule");
+        request.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        request.setMinLines(3);request.setSaveEnabled(false);
+        fields.addView(request);
+        EditText token=new EditText(this);
+        token.setHint("Personal AI access token");
+        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);token.setSaveEnabled(false);
+        fields.addView(token);
+        new AlertDialog.Builder(this).setTitle("AI setup").setView(fields)
+            .setNegativeButton("Cancel",null).setPositiveButton("Generate",(d,w)->{
+                final String instruction=request.getText().toString().trim(), secret=token.getText().toString().trim();
+                token.setText("");
+                if(instruction.isEmpty()||instruction.length()>2500||secret.length()<24||secret.length()>260){
+                    new AlertDialog.Builder(this).setMessage("Enter an instruction of 1 to 2,500 characters and a valid personal access token.").setPositiveButton("OK",null).show();return;
+                }
+                final AlertDialog waiting=new AlertDialog.Builder(this).setTitle("AI setup").setMessage("Generating proposal…").setNegativeButton("Cancel",null).create();
+                waiting.show();
+                new Thread(()->{
+                    try{
+                        org.json.JSONObject result=PersonalAiClient.request(secret,instruction);
+                        String op=result.getString("operation"),pattern=result.getString("pattern"),replacement=result.getString("replacement"),scope=result.getString("scope"),kind=result.getString("mode"),summary=result.getString("summary");
+                        if(!(op.equals("rename")||op.equals("sort"))||!(scope.equals("filename")||scope.equals("relative"))||!(kind.equals("replace")||kind.equals("destination"))||pattern.isEmpty()||pattern.length()>1000||replacement.length()>2000||summary.length()>1500)throw new IllegalArgumentException("Invalid settings returned.");
+                        java.util.regex.Pattern compiled=java.util.regex.Pattern.compile(pattern);
+                        if(op.equals("sort")&&compiled.matcher("").groupCount()<1)throw new IllegalArgumentException("Sorting needs a capture group.");
+                        runOnUiThread(()->{
+                            if(isFinishing()||isDestroyed()||!waiting.isShowing())return;
+                            waiting.dismiss();
+                            new AlertDialog.Builder(this).setTitle("Review AI proposal")
+                                .setMessage(summary+"\n\nOperation: "+op+"\nFind: "+pattern+"\nReplacement: "+replacement+"\nScope: "+scope+"\nMode: "+kind+"\n\nNothing has been renamed or moved.")
+                                .setNegativeButton("Cancel",null).setPositiveButton("Fill settings",(a,b)->{
+                                    if(busy)return;
+                                    rememberEditor();
+                                    if(op.equals("sort")){
+                                        mode=Mode.PRESETS;openPreset(PresetCore.Kind.SORT_REGEX_GROUP);
+                                        presetSettings.filter=pattern;presetSettings.filterFullPath=scope.equals("relative");
+                                        showPresetEditor();
+                                    }else{
+                                        mode=Mode.RENAME;findValue=pattern;replaceValue=replacement;
+                                        options.fullPath=scope.equals("relative");options.destinationTemplate=kind.equals("destination");
+                                        showEditor();
+                                    }
+                                }).show();
+                        });
+                    }catch(Exception ex){
+                        runOnUiThread(()->{if(isFinishing()||isDestroyed()||!waiting.isShowing())return;waiting.dismiss();new AlertDialog.Builder(this).setTitle("AI setup unavailable").setMessage(ex.getMessage()==null?"Request failed.":ex.getMessage()).setPositiveButton("OK",null).show();});
+                    }
+                },"pathshift-ai").start();
+            }).show();
+    }
+
+
 
     private void addTemplateHelpers(LinearLayout body) {
         LinearLayout first = horizontal();
