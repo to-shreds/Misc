@@ -56,7 +56,7 @@ function open(options){
  const row=block('div',undefined,{style:'display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;'});
  const generate=el('button','Generate',{type:'button',style:btnStyle+'background:#245f72;'}),apply=el('button',options.applyLabel||'Apply settings',{type:'button',style:btnStyle}),copy=el('button','Copy result',{type:'button',style:btnStyle}),close=el('button','Close',{type:'button',style:btnStyle});
  row.append(generate);
- if(options.apply)row.append(apply);else row.append(copy);
+ if(options.apply)row.append(apply);row.append(copy);
  row.append(close);apply.disabled=true;copy.disabled=true;
  const status=block('p','',{role:'status','aria-live':'polite',style:'line-height:1.4;min-height:1.4em;margin:4px 0;'});
  const output=block('pre','',{style:'font:13px system-ui;white-space:pre-wrap;overflow-wrap:anywhere;background:#0d141e;border-radius:7px;padding:10px;max-height:34dvh;overflow:auto;text-align:left;'});
@@ -85,7 +85,7 @@ function open(options){
    valid=result;output.textContent=options.format?options.format(result):typeof result.answer==='string'?result.answer:JSON.stringify(result,null,2);
    const count=Number.isFinite(data.usage?.total_tokens)?' · '+data.usage.total_tokens+' tokens':'';
    status.textContent='From '+(data.provider||'AI')+count+'. '+(options.apply?'Review the proposal, then apply.':'Result ready.');
-   apply.disabled=!options.apply;copy.disabled=!!options.apply;
+   apply.disabled=!options.apply||(options.canApply&&!options.canApply(result));copy.disabled=false;
   }catch(e){if(seq===serial&&dlg.isConnected)status.textContent=e.name==='AbortError'?'Request cancelled.':e.message||'AI service unavailable.';}
   finally{if(seq===serial){pending=null;generate.disabled=false;}}
  });
