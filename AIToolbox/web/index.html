@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#101724">
+<meta name="referrer" content="no-referrer">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.webmanifest">
 <title>AI Toolbox</title>
 <style>
 :root{color-scheme:dark;--bg:#101724;--surface:#182337;--surface2:#202e45;--line:#34435b;--text:#f2f6fd;--muted:#a8b7cd;--accent:#8bd5ff;--onaccent:#10263a;--danger:#ffb4b4;--ok:#a6e5be}
@@ -32,6 +35,16 @@ details{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}summar
 .file button{padding:2px 7px;min-height:28px;margin-left:6px}.metric{font-size:14px;color:var(--muted)}.separator{height:1px;background:var(--line);margin:14px 0}
 @media(min-width:760px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.formgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}}
 @media(max-width:340px){.grid{grid-template-columns:1fr}.brand{font-size:18px}main{padding:12px}}
+
+.connection-dialog{color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:18px;width:min(94vw,470px);max-height:90dvh;overflow:auto;padding:20px}
+.connection-dialog::backdrop{background:#03080dbb;backdrop-filter:blur(3px)}
+.connection-dialog h2{margin-top:0}
+.drop-zone{border:1px dashed var(--line);border-radius:12px;padding:12px}
+.drop-zone.drag-active{border-color:var(--accent);background:var(--surface2)}
+.result-link{display:inline-block;color:var(--accent);font-size:13px;margin:8px 10px 12px 0;overflow-wrap:anywhere}
+.file span{overflow-wrap:anywhere}
+.tool:hover{border-color:var(--accent)}
+@media(min-width:1000px){main{max-width:1120px}.head,.tabs{max-width:1120px}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -54,7 +67,163 @@ let settings={...DEFAULTS,...load("toolbox.settings",{})};
 let jobs=load("toolbox.jobs",[]),models=load("toolbox.models",[]),presets=load("toolbox.presets",{}),favorites=load("toolbox.favorites",[]);
 let state={tab:"tools",active:null,info:{},shared:[],chat:[],busy:false,jobBusy:new Set(),query:"",status:""};
 let seq=0;const pending=new Map();
+
+const WEB_API="https://pongbot-drill-generator.vercel.app/api/toolbox";
+const WEB_UPLOAD_MAX=3*1024*1024;
+const WEB_DOWNLOAD_MAX=100*1024*1024;
+const webMode=!window.Native;
+const WEB_SESSION_KEY="aitoolbox.web.access.session.v1", WEB_PERSIST_KEY="aitoolbox.web.access.remember.v1";
+const browserFiles=new Map(),browserOutputs=new Map();
+let webAccess="", webVerified=false, tokenDialogOpen=false;
+if(webMode){try{webAccess=sessionStorage.getItem(WEB_SESSION_KEY)||localStorage.getItem(WEB_PERSIST_KEY)||""}catch{}}
+function browserStoreToken(token,remember){
+  webAccess=token;webVerified=!!token;
+  try{sessionStorage.removeItem(WEB_SESSION_KEY);localStorage.removeItem(WEB_PERSIST_KEY);
+    if(token){sessionStorage.setItem(WEB_SESSION_KEY,token);if(remember)localStorage.setItem(WEB_PERSIST_KEY,token)}
+  }catch{}
+}
+async function webFetch(op,args={},token=webAccess){
+  if(!token)throw new Error("Connect in Settings using your Pongbot access token first.");
+  let r;
+  try{r=await fetch(WEB_API,{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({op,args}),mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(175000)})}
+  catch{throw new Error("Could not reach the Toolbox backend. If you submitted a generation, check its history before trying again.")}
+  if(!r.ok){
+    let message="Backend HTTP "+r.status;
+    try{const data=await r.json();if(typeof data.error==="string")message=data.error}catch{}
+    if(r.status===401){webVerified=false;updateKey()}
+    throw new Error(message)
+  }
+  if(r.headers.get("X-Toolbox-Binary")==="1")return {binary:await r.blob(),disposition:r.headers.get("Content-Disposition")||""};
+  try{return await r.json()}catch{throw new Error("Invalid backend response.")}
+}
+async function webHealth(){
+  const r=await fetch(WEB_API,{method:"GET",mode:"cors",credentials:"omit",cache:"no-store",redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(15000)});
+  if(!r.ok)throw new Error("Backend HTTP "+r.status);
+  return r.json()
+}
+function editWebToken(){
+  if(tokenDialogOpen)return Promise.reject(new Error("Connection settings are already open."));
+  tokenDialogOpen=true;
+  return new Promise(resolve=>{
+    const dialog=el("dialog",{class:"connection-dialog"}),input=el("input",{type:"password",placeholder:"Pongbot access token",autocomplete:"off",autocapitalize:"none",spellcheck:"false"});
+    const remember=el("input",{type:"checkbox",checked:false}),status=el("p",{class:"hint"});
+    try{remember.checked=!!localStorage.getItem(WEB_PERSIST_KEY)}catch{}
+    const finish=()=>{tokenDialogOpen=false;dialog.remove();resolve({keySet:!!webAccess,verified:webVerified,source:"GitHub Pages + Vercel",version:"Web 1.0"})};
+    const cancel=button("Cancel",()=>dialog.close(),"quiet");
+    const clear=button("Disconnect",()=>{browserStoreToken("",false);dialog.close()},"danger");
+    const submit=button("Connect",async()=>{
+      const token=input.value.trim();
+      if(token.length<32||token.length>505){status.className="error";status.textContent="Enter the same private access token you use for Pongbot (not your 1min.AI key).";return}
+      submit.disabled=true;clear.disabled=true;cancel.disabled=true;status.className="hint";status.textContent="Verifying your access token…";
+      try{await webFetch("check",{},token);browserStoreToken(token,remember.checked);dialog.close()}
+      catch(e){status.className="error";status.textContent=e.message}
+      finally{submit.disabled=false;clear.disabled=false;cancel.disabled=false}
+    },"primary");
+    dialog.append(el("h2",{text:"Connect AI Toolbox"}),el("p",{class:"muted",text:"Use the same private access token as Pongbot. Your 1min.AI key stays on Vercel."}),el("label",{class:"label",text:"Access token"}),input,el("label",{class:"check"},[remember,el("span",{text:"Remember on this browser"})]),note("Without Remember, your token is retained only for this tab. Remember stores it in browser storage shared by pages on this GitHub Pages origin. Only use it on a trusted device."),status,el("div",{class:"actions"},[cancel,submit]),clear);
+    input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!submit.disabled){e.preventDefault();submit.click()}});
+    dialog.addEventListener("close",finish,{once:true});document.body.append(dialog);dialog.showModal();input.focus()
+  })
+}
+function registerWebFiles(files){
+  return Array.from(files).map(f=>{const token=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);browserFiles.set(token,f);return {token,name:f.name,size:f.size,mime:f.type||"application/octet-stream"};})
+}
+function browserPick(args){
+  return new Promise(resolve=>{
+    const input=el("input",{type:"file",accept:args.mime==="*/*"?"":args.mime||""});input.multiple=!!args.multiple;input.style.display="none";
+    let finished=false;const done=()=>{if(finished)return;finished=true;window.removeEventListener("focus",onFocus);const items=registerWebFiles(input.files||[]);input.remove();resolve(items)};
+    const onFocus=()=>setTimeout(done,600);
+    input.addEventListener("change",done,{once:true});input.addEventListener("cancel",done,{once:true});document.body.append(input);window.addEventListener("focus",onFocus,{once:true});input.click();
+  })
+}
+function fileBase64(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]||"");reader.onerror=()=>reject(Error("Could not read the selected file."));reader.readAsDataURL(file)})}
+async function fitImage(file){
+  if(!/^image\/(jpeg|png|webp|avif|heic|heif)$/.test(file.type))throw Error("Choose a supported image format or resize it externally.");
+  const image=await createImageBitmap(file);
+  try{
+    const canvas=document.createElement("canvas");
+    for(const dimension of [2048,1600,1200,900,640]){
+      const scale=Math.min(1,dimension/Math.max(image.width,image.height));canvas.width=Math.max(1,Math.round(image.width*scale));canvas.height=Math.max(1,Math.round(image.height*scale));
+      const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      for(const quality of [.88,.72,.56]){
+        const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/webp",quality));
+        if(blob&&blob.size<=WEB_UPLOAD_MAX)return new File([blob],file.name.replace(/\.[^.]+$/,"")+"-resized.webp",{type:"image/webp"})
+      }
+    }
+    throw Error("Image could not be reduced to the upload limit.")
+  }finally{image.close?.()}
+}
+function safeDownloadName(name,mime){
+  let n=String(name||"AI-output").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/^\.+/,"").slice(0,120)||"AI-output";
+  if(!/\.[a-zA-Z0-9]{1,8}$/.test(n)){
+    const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif","image/avif":"avif","audio/mpeg":"mp3","audio/wav":"wav","audio/x-wav":"wav","audio/mp4":"m4a","audio/ogg":"ogg","audio/flac":"flac","video/mp4":"mp4","video/webm":"webm","application/pdf":"pdf","application/zip":"zip","application/json":"json","text/plain":"txt","application/vnd.openxmlformats-officedocument.wordprocessingml.document":"docx","application/vnd.openxmlformats-officedocument.presentationml.presentation":"pptx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"xlsx"}[mime]||"bin";n+="."+ext
+  }
+  return n
+}
+function keepBrowserBlob(blob,name){
+  if(blob.size>WEB_DOWNLOAD_MAX)throw Error("Output exceeds the 100 MiB browser buffer limit. Use the original result link when available.");
+  const mime=blob.type||"application/octet-stream",token=crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random();
+  const file={blob,mime,name:safeDownloadName(name,mime),url:URL.createObjectURL(blob),token};
+  browserOutputs.set(token,file);
+  let total=[...browserOutputs.values()].reduce((n,f)=>n+f.blob.size,0);
+  while(browserOutputs.size>15||total>150*1024*1024){const oldest=browserOutputs.keys().next().value;if(oldest===token)break;const f=browserOutputs.get(oldest);URL.revokeObjectURL(f.url);total-=f.blob.size;browserOutputs.delete(oldest)}
+  return {name:file.name,folder:"browser downloads",mime,token,pendingDownload:true}
+}
+function startBrowserDownload(token){
+  const f=browserOutputs.get(token);if(!f)throw Error("This file is no longer in the current tab. Retrieve the result again if possible.");
+  const a=el("a",{href:f.url,download:f.name,rel:"noopener",referrerpolicy:"no-referrer"});document.body.append(a);a.click();a.remove();return {folder:"browser downloads",name:f.name,token,mime:f.mime}
+}
+function previewBrowserBlob(file,target){
+  const f=browserOutputs.get(file?.token);
+  if(!f){target.append(note("This temporary file is no longer in this tab. Check your downloads."));return}
+  if(/^image\/(png|jpeg|webp|gif|avif|bmp)$/.test(f.mime))target.append(el("img",{src:f.url,class:"result-media",alt:"Generated image"}));
+  else if(f.mime.startsWith("audio/"))target.append(el("audio",{src:f.url,controls:"",preload:"metadata"}));
+  else if(f.mime.startsWith("video/"))target.append(el("video",{src:f.url,controls:"",class:"result-media",preload:"metadata"}));
+  target.append(el("p",{class:"hint",text:f.name+" · "+(f.blob.size/1024/1024).toFixed(2)+" MiB"}),button("Download file",()=>{try{startBrowserDownload(f.token)}catch(e){alert(e.message)}},"primary"))
+}
+async function browserDownload(url,name){
+  if(!validResultURL(url))throw Error("Unrecognized provider result link.");
+  let blob;
+  try{
+    const r=await fetch(url,{mode:"cors",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(120000)});
+    if(!r.ok||Number(r.headers.get("content-length"))>WEB_DOWNLOAD_MAX||/^(text\/html|application\/xhtml)/i.test(r.headers.get("content-type")||""))throw Error("Direct download unavailable");
+    blob=await r.blob();
+  }catch{const result=await webFetch("download",{url,name});blob=result.binary;if(!blob)throw Error("No downloadable file returned.")}
+  const f=keepBrowserBlob(blob,name);return startBrowserDownload(f.token)
+}
+async function browserBridge(op,args={}){
+  switch(op){
+    case "info":return {keySet:!!webAccess,verified:webVerified,source:"GitHub Pages + Vercel",version:"Web 1.0"};
+    case "keySettings":return editWebToken();
+    case "refresh":location.reload();return {ok:true};
+    case "pick":return browserPick(args);
+    case "takeShared":return [];
+    case "request":{
+      const result=await webFetch("request",args);
+      if(result.binary){const file=keepBrowserBlob(result.binary,"AI-output-"+Date.now());if(settings.autosave)startBrowserDownload(file.token);return {localFile:file}}
+      webVerified=true;updateKey();return result
+    }
+    case "upload":{
+      const f=browserFiles.get(args.token);if(!f)throw Error("Choose the file again.");
+      if(!f.size||f.size>WEB_UPLOAD_MAX)throw Error("Browser uploads are limited to 3 MiB per file. Resize an image or reuse an uploaded asset key.");
+      return webFetch("upload",{name:f.name,mime:f.type||"application/octet-stream",data:await fileBase64(f)})
+    }
+    case "download":return browserDownload(args.url,args.name);
+    case "readDocs":return (await webFetch("readDocs",{path:args.path})).document;
+    case "saveText":return startBrowserDownload(keepBrowserBlob(new Blob([args.text],{type:args.name?.endsWith(".json")?"application/json":"text/plain"}),args.name).token);
+    case "copy":
+      if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(String(args.text));return {ok:true}}
+      else{const box=el("textarea",{value:String(args.text)});document.body.append(box);box.select();const ok=document.execCommand("copy");box.remove();if(!ok)throw Error("Clipboard unavailable.");return {ok:true}}
+    case "docs":{const u=new URL(args.url);if(u.origin!=="https://docs.1min.ai"&&u.href!=="https://1min.ai/credit-calculator")throw Error("Link not allowed.");window.open(u.href,"_blank","noopener,noreferrer");return {ok:true}}
+    case "openOutput":{
+      const f=browserOutputs.get(args.token);if(!f)throw Error("Open this file in your browser's downloads.");
+      if(/^(image\/(png|jpeg|webp|gif|avif|bmp)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)$/.test(f.mime))window.open(f.url,"_blank","noopener,noreferrer");else startBrowserDownload(f.token);return {ok:true}
+    }
+    default:throw Error("Unsupported browser operation.")
+  }
+}
+
 function bridge(op,args={}){
+  if(webMode)return browserBridge(op,args);
   return new Promise((resolve,reject)=>{
     if(!window.Native){reject(new Error("Open AI Toolbox in its Android wrapper to use the API."));return}
     const id=String(++seq)+"-"+Date.now();const timer=setTimeout(()=>{pending.delete(id);reject(new Error("Operation timed out. A submitted generation may still have been charged."))},op==="download"||op==="upload"?600000:op==="pick"||op==="keySettings"?900000:180000);
@@ -97,9 +266,9 @@ function go(tab){if(state.busy&&tab!=="jobs"){/* active request is not resubmitt
 function activate(id){state.tab="tools";state.active=id;state.status="";render();window.scrollTo(0,0)}
 $("#gear").onclick=()=>go("settings");
 $("#tabs").addEventListener("click",e=>{if(e.target.dataset.tab)go(e.target.dataset.tab)});
-function updateKey(){const k=$("#keyState");k.textContent=state.info.keySet?"Key saved":"No API key";k.className=state.info.keySet?"hint good":"hint"}
+function updateKey(){const k=$("#keyState");k.textContent=webMode?(webAccess?(webVerified?"Connected":"Token saved"):"Not connected"):(state.info.keySet?"Key saved":"No API key");k.className=(webMode?!!webAccess:state.info.keySet)?"hint good":"hint"}
 async function info(){try{state.info=await bridge("info");updateKey()}catch{state.info={};updateKey()}}
-async function editKey(){try{const r=await bridge("keySettings");state.info.keySet=r.keySet;updateKey();if(state.tab==="settings")render()}catch(e){alert(e.message)}}
+async function editKey(){try{const r=await bridge("keySettings");state.info={...state.info,...r};updateKey();if(state.tab==="settings"||!state.active)render()}catch(e){alert(e.message)}}
 async function refreshModels(){
   const data=await req("/openai/v1/models");if(!Array.isArray(data.data)||!data.data.length)throw new Error("Model catalog was empty");
   models=data.data.filter(x=>typeof x.id==="string").sort((a,b)=>a.id.localeCompare(b.id));save("toolbox.models",models);
@@ -186,11 +355,11 @@ function renderResult(job,target){
     else if(job.category==="audio"||/^(mp3|wav|m4a|ogg|aac|opus|flac)$/.test(extension))media=el("audio",{src:url,controls:"",preload:"metadata"});
     if(media){media.addEventListener("error",()=>{media.replaceWith(note("Preview unavailable. Try downloading or refreshing the result."))});target.append(media)}
     const msg=el("p",{class:"hint"});
-    const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{const saved=await bridge("download",{url,name:nameOf(url,job,i)});msg.textContent="Saved to "+saved.folder+"/"+saved.name;if(saved.token)msg.after(button("Open file",()=>bridge("openOutput",{token:saved.token}).catch(e=>alert(e.message)),"small"))}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
-    target.append(b,msg)
+    const b=button("Download "+((job.urls||[]).length>1?i+1:""),async()=>{b.disabled=true;msg.textContent="Downloading…";try{const saved=await bridge("download",{url,name:nameOf(url,job,i)});msg.textContent=(webMode?"Download requested: ":"Saved to ")+saved.folder+"/"+saved.name;if(saved.token)msg.after(button("Open file",()=>bridge("openOutput",{token:saved.token}).catch(e=>alert(e.message)),"small"))}catch(e){msg.textContent=e.message;msg.className="error"}finally{b.disabled=false}},"primary");
+    target.append(b,msg);if(webMode&&validResultURL(url))target.append(el("a",{href:url,target:"_blank",rel:"noopener noreferrer",referrerpolicy:"no-referrer",class:"result-link",text:"Open original file"}))
   });
-  if(job.savedFile){target.append(note("Saved to "+job.savedFile.folder+"/"+job.savedFile.name));if(job.savedFile.token)target.append(button("Open saved file",()=>bridge("openOutput",{token:job.savedFile.token}).catch(e=>alert(e.message)),"primary"))}
-  if((job.urls||[]).length>1){const b=button("Download all",async()=>{b.disabled=true;try{for(let i=0;i<job.urls.length;i++)await download(job.urls[i],job,i);alert("Saved all available results to Download/AI Toolbox")}catch(e){alert(e.message)}finally{b.disabled=false}});target.append(b)}
+  if(job.savedFile&&webMode&&job.savedFile.pendingDownload){previewBrowserBlob(job.savedFile,target)}else if(job.savedFile){target.append(note("Saved to "+job.savedFile.folder+"/"+job.savedFile.name));if(job.savedFile.token)target.append(button("Open saved file",()=>bridge("openOutput",{token:job.savedFile.token}).catch(e=>alert(e.message)),"primary"))}
+  if((job.urls||[]).length>1){const b=button("Download all",async()=>{b.disabled=true;try{for(let i=0;i<job.urls.length;i++)await download(job.urls[i],job,i);alert(webMode?"Download requested for all available results. Check your browser downloads.":"Saved all available results to Download/AI Toolbox")}catch(e){alert(e.message)}finally{b.disabled=false}});target.append(b)}
   if(job.recordId){const b=button("Refresh result / links",async()=>{b.disabled=true;await pollJob(job,1000);renderResult(job,target)},"small");target.append(el("div",{class:"toolbar"},[b,button("Copy result ID",()=>bridge("copy",{text:job.recordId}),"small")]))}
   if(job.response){const raw=JSON.stringify(job.response,null,2);target.append(el("details",{},[el("summary",{text:"Raw API response"}),el("pre",{text:raw}),button("Save JSON",async()=>{try{alert("Saved to "+await saveText(raw,"response-"+Date.now()+".json"))}catch(e){alert(e.message)}},"small")]))}
 }
@@ -289,8 +458,8 @@ function render(){
   else if(state.active)renderFeature(byId[state.active]);else renderHome()
 }
 function renderHome(){
-  const main=$("#main");main.replaceChildren(el("h1",{text:"Tools"}),el("p",{class:"muted",text:"Choose what you want to do. Your API key stays in Android."}));
-  if(!window.Native)main.append(note("This is the hosted interface. API access and downloads require the Android wrapper."));
+  const main=$("#main");main.replaceChildren(el("h1",{text:"Tools"}),el("p",{class:"muted",text:"Choose a tool. All generations use your 1min.AI account."}));
+  if(webMode&&!webAccess)main.append(panel(el("h2",{text:"Connect once, then create"}),el("p",{class:"muted",text:"Use your existing Pongbot access token. Your 1min.AI key stays securely on Vercel."}),button("Connect account",editKey,"primary")));
   if(state.shared.length)main.append(note(state.shared.length+" shared item(s) ready to use."));
   const search=el("input",{type:"search",placeholder:"Search tools",class:"search",value:state.query});
   const area=el("div");main.append(search,area);
@@ -310,14 +479,15 @@ function fileField(def,initial){
   let files=[],existing=initial||"";const box=el("div",{class:"field"});
   const list=el("div",{class:"files"});
   const asset=el("input",{type:"text",placeholder:"Existing uploaded asset key (optional)",value:existing});
-  const draw=()=>{list.replaceChildren(...files.map((f,i)=>el("div",{class:"file"},[f.name||"Shared file",button("×",()=>{files.splice(i,1);draw()},"small")])));asset.disabled=files.length>0};
+  const draw=()=>{list.replaceChildren(...files.map((f,i)=>{const tooBig=webMode&&f.size>WEB_UPLOAD_MAX;const items=[el("span",{text:(f.name||"Shared file")+(Number.isFinite(f.size)&&f.size>=0?" · "+(f.size/1024/1024).toFixed(2)+" MiB":"")}),button("×",()=>{files.splice(i,1);draw()},"small")];if(tooBig){items.push(el("span",{class:"error",text:" Too large"}));if(/^image\/(jpeg|png|webp|avif|heic|heif)$/.test(f.mime))items.push(button("Resize copy",async()=>{try{const original=browserFiles.get(f.token);if(!original)throw Error("Choose image again.");if(!confirm("Create a smaller WebP copy for upload? Your original file will not change."))return;const resized=await fitImage(original);files[i]=registerWebFiles([resized])[0];draw()}catch(e){alert(e.message)}},"small"));}return el("div",{class:"file"},items)}));asset.disabled=files.length>0};
   const add=arr=>{const matching=arr.filter(f=>f.token);if(!matching.length)return;files=def.multiple?[...files,...matching]:[matching[0]];draw()};
   const pick=button("Choose "+(def.multiple?"files":"file"),async()=>{try{add(await bridge("pick",{mime:def.mime||"*/*",multiple:!!def.multiple}))}catch(e){alert(e.message)}});
   const shared=button("Use shared",()=>{const eligible=state.shared.filter(f=>f.token&&(def.mime==="*/*"||!def.mime||f.mime?.startsWith(def.mime.split("/")[0]+"/")));if(!eligible.length){alert("No matching shared files.");return}const chosen=def.multiple?eligible:[eligible[0]];state.shared=state.shared.filter(f=>!chosen.includes(f));add(chosen)},"small");
-  box.append(el("label",{class:"label",text:def.label}),el("div",{class:"row"},[pick,shared]),list,asset,el("div",{class:"hint",text:"Files upload to 1min.AI when you submit. Reuse an asset key to avoid another upload."}));
+  box.append(el("label",{class:"label",text:def.label}),el("div",{class:"row"},webMode?[pick]:[pick,shared]),list,asset,el("div",{class:"hint",text:webMode?"Files upload only when submitted. Maximum 3 MiB per file. Drop files here, resize large images, or reuse an existing asset key.":"Files upload to 1min.AI when you submit. Reuse an asset key to avoid another upload."}));
+  if(webMode){box.classList.add("drop-zone");box.addEventListener("dragover",e=>{e.preventDefault();box.classList.add("drag-active")});box.addEventListener("dragleave",()=>box.classList.remove("drag-active"));box.addEventListener("drop",e=>{e.preventDefault();box.classList.remove("drag-active");const incoming=Array.from(e.dataTransfer.files||[]).filter(f=>!def.mime||def.mime==="*/*"||!f.type||f.type.startsWith(def.mime.split("/")[0]+"/"));if(!incoming.length){alert("No matching files.");return}add(registerWebFiles(def.multiple?incoming:incoming.slice(0,1)))})}
   return {box,get:()=>({files:[...files],existing:asset.value.trim()}),set:arr=>add(arr)}
 }
-function setDeep(obj,key,value){const a=key.split(".");let p=obj;for(let i=0;i<a.length-1;i++)p=p[a[i]]??={};p[a[a.length-1]]=value}
+function setDeep(obj,key,value){const a=key.split(".");if(a.some(k=>["__proto__","constructor","prototype"].includes(k)))throw Error("Invalid parameter key.");let p=obj;for(let i=0;i<a.length-1;i++)p=p[a[i]]??={};p[a[a.length-1]]=value}
 function getDeep(obj,key){return key.split(".").reduce((p,k)=>p?.[k],obj)}
 function renderField(def,saved){
   let v=saved===undefined?def.value:saved;
@@ -379,9 +549,10 @@ function renderFeature(spec){
       }
       validateFeature(spec,p,modelInput.value);
       const e=JSON.parse(extra.value||"{}");if(!e||typeof e!=="object"||Array.isArray(e))throw new Error("Additional JSON must be an object.");
+      if(webMode&&fileValues.some(([f,x])=>x.files.some(file=>file.size>WEB_UPLOAD_MAX)))throw Error("A selected file exceeds 3 MiB. Resize it or use an existing uploaded asset key.");
       if(fileValues.some(([f,x])=>x.files.length)&&!confirm("Upload the selected files to 1min.AI? Only submit files you are permitted to share.")){status.textContent="Cancelled.";return}
       for(const [f,x] of fileValues){status.textContent="Preparing "+f.label.toLowerCase()+"…";const val=await resolveFile(x,f);if(val!==undefined)setDeep(p,f.key,val)}
-      Object.assign(p,e);validateFeature(spec,p,modelInput.value);
+      if(Object.keys(e).some(k=>["__proto__","constructor","prototype"].includes(k)))throw Error("Invalid parameter key.");Object.assign(p,e);validateFeature(spec,p,modelInput.value);
       const body={type:spec.type,model:modelInput.value,promptObject:p};
       if(asyncCheck.checked)body.async=true;if(spec.conversation)body.conversationId=spec.conversation===true?spec.type:spec.conversation;
       status.textContent="";await runFeature(spec,body,out)
@@ -480,6 +651,7 @@ function renderNativeChat(){
     const m=model.value.trim(),question=prompt.value.trim(),fileData=f.get();state.busy=true;run.disabled=true;
     try{
       const images=[],files=[];
+      if(webMode&&fileData.files.some(file=>file.size>WEB_UPLOAD_MAX))throw Error("A selected file exceeds the 3 MiB browser upload limit.");
       if(fileData.files.length&&!confirm("Upload selected files to 1min.AI?"))return;
       for(const file of fileData.files){status.textContent="Uploading "+file.name+"…";const a=await assetFromFile(file);if(a.mime?.startsWith("image/"))images.push(a.key);else if(a.uuid)files.push(a.uuid);else throw new Error("No document ID was returned.")}
       if(fileData.existing){for(const key of fileData.existing.split(",").map(x=>x.trim()).filter(Boolean)){if(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(key))files.push(key);else images.push(key)}}
@@ -543,10 +715,10 @@ function renderJobs(){
 }
 function renderSettings(){
   const main=$("#main");main.replaceChildren(el("h1",{text:"Settings"}));
-  const keyStatus=el("p",{class:"hint",text:state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key."});
+  const keyStatus=el("p",{class:"hint",text:webMode?(webAccess?"Access token saved. Your 1min.AI key is stored on Vercel.":"Connect with the same private access token as Pongbot. No 1min.AI key needed here."):(state.info.keySet?"An API key is stored in the Android keystore.":"No key saved. Enter your 1min.AI API key.")});
   const status=el("p",{class:"hint"});
-  const test=button("Test key & refresh model list",async()=>{test.disabled=true;status.className="busy";status.textContent="Checking connection…";try{const n=await refreshModels();status.className="good";status.textContent="Connected. "+n+" compatible models available.";setTimeout(()=>{if(state.tab==="settings")render()},1300)}catch(e){status.className="error";status.textContent=e.message}finally{test.disabled=false}},"primary");
-  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button("Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The model endpoint does not report your credit balance. Generation results sometimes include credit usage; otherwise check 1min.AI."})));
+  const test=button(webMode?"Test connection & refresh models":"Test key & refresh model list",async()=>{test.disabled=true;status.className="busy";status.textContent="Checking connection…";try{const n=await refreshModels();status.className="good";status.textContent="Connected. "+n+" compatible models available.";setTimeout(()=>{if(state.tab==="settings")render()},1300)}catch(e){status.className="error";status.textContent=e.message}finally{test.disabled=false}},"primary");
+  main.append(panel(el("h2",{text:"1min.AI account"}),keyStatus,el("div",{class:"toolbar"},[button(webMode?"Connect / change access token":"Change / clear API key",editKey),test]),status,button("Credit calculator",()=>docs("https://1min.ai/credit-calculator"),"small"),el("p",{class:"hint",text:"The model endpoint does not report your credit balance. Generation results sometimes include credit usage; otherwise check 1min.AI."})));
   const choices=modelOptions();const [modelBox,model]=select("Default chat model",choices,settings.model, v=>{changeSetting("model",v);localStorage.removeItem("toolbox.chatopts");render()});
   const [effBox,eff]=select("Default reasoning effort",allEfforts(model.value).map(x=>[x,x||"Provider default"]),settings.effort,v=>{changeSetting("effort",v);localStorage.removeItem("toolbox.chatopts")});
   const [tempBox,temp]=field("Default temperature","number",settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});temp.onchange=()=>{if(temp.checkValidity()){changeSetting("temperature",temp.value);localStorage.removeItem("toolbox.chatopts")}};
@@ -559,8 +731,9 @@ function renderSettings(){
   const [autoBox]=check("Automatically save successful outputs",settings.autosave,v=>changeSetting("autosave",v));
   const [histBox]=check("Keep local completed history",settings.history,v=>{changeSetting("history",v);storeJobs()});
   const [pollBox,poll]=field("Job polling interval (seconds)","number",settings.poll,{min:3,max:60,step:1});poll.onchange=()=>{if(poll.checkValidity())changeSetting("poll",Number(poll.value))};
-  main.append(panel(el("h2",{text:"Application"}),themeBox,confirmBox,autoBox,histBox,pollBox,el("p",{class:"hint",text:"Downloads: Download/AI Toolbox. Media links can expire; save files you want to keep."}),button("Refresh hosted interface",()=>{if(state.busy){alert("Finish the current request before refreshing.");return}if(confirm("Reload the latest interface from GitHub?"))bridge("refresh").catch(e=>alert(e.message))}),el("p",{class:"hint",text:"Wrapper "+(state.info.version||"unknown")+" • Interface "+(state.info.source||"browser preview")}),button("Reset tool defaults",()=>{if(confirm("Reset all saved model and generation defaults?")){settings={...DEFAULTS};presets={};save("toolbox.settings",settings);save("toolbox.presets",presets);localStorage.removeItem("toolbox.chatopts");render()}},"small"),button("Official API documentation",()=>docs(ROOT+"openai-compatible"),"small")));
-  main.append(note("Uploads and prompts are sent to 1min.AI and its selected model provider. Keep sensitive client files out unless permitted. The key itself is not stored in web settings."))
+  main.append(panel(el("h2",{text:"Application"}),themeBox,confirmBox,autoBox,histBox,pollBox,el("p",{class:"hint",text:webMode?"Files download through your browser. Uploads: up to 3 MiB per file; larger existing assets can be referenced by key. Media links expire.":"Downloads: Download/AI Toolbox. Media links can expire; save files you want to keep."}),button("Refresh hosted interface",()=>{if(state.busy){alert("Finish the current request before refreshing.");return}if(confirm("Reload the latest interface from GitHub?"))bridge("refresh").catch(e=>alert(e.message))}),el("p",{class:"hint",text:(webMode?"Browser ":"Wrapper ")+(state.info.version||"unknown")+" • Interface "+(state.info.source||"GitHub Pages")}),button("Reset tool defaults",()=>{if(confirm("Reset all saved model and generation defaults?")){settings={...DEFAULTS};presets={};save("toolbox.settings",settings);save("toolbox.presets",presets);localStorage.removeItem("toolbox.chatopts");render()}},"small"),button("Official API documentation",()=>docs(ROOT+"openai-compatible"),"small")));
+  if(webMode)main.append(note("Add this site to your Android home screen using your browser menu. The browser version works without an APK."));
+  main.append(note("Uploads and prompts are sent to 1min.AI and its selected model provider. Keep sensitive client files out unless permitted. The 1min.AI key stays on Vercel in the browser version. Prompts and uploaded files pass through the backend to 1min.AI."))
 }
 
 const providerGroups=[
@@ -683,6 +856,7 @@ function renderProviderCatalog(){
 // Requests that were in-flight when the app closed cannot be retried safely.
 for(const j of jobs)if(j.status==="SUBMITTING")j.status="UNKNOWN";
 storeJobs();render();info().then(async()=>{await window.refreshShared();if(state.info.keySet&&!models.length){try{await refreshModels();if(!state.active&&state.tab==="tools")render()}catch{}}});
+if(webMode)webHealth().then(r=>{if(!r.configured){const key=$("#keyState");key.textContent="Backend not configured";key.className="hint error"}}).catch(()=>{});
 </script>
 </body>
 </html>
