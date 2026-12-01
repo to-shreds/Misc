@@ -1,6 +1,13 @@
 # HTMLTools Handoff
 
-## Current state
+
+## HTML Toolbox v25 AI workspace
+
+[HTML Toolbox v25](https://to-shreds.github.io/Misc/HTMLTools/html_toolbox_v25_ai.html) is the production entry on the private launcher. v24 remains available as an earlier build. The AI dialog previews the selected HTML before transmission, requires consent, and can display an extraction or fill proposed regex fields. Preview, Replace all, and Download remain separate local controls.
+
+Chromium verified extraction, the consent gate, reviewed regex setup, local preview, explicit replacement, and the downloaded file. Provider replies were intercepted during those checks. [Shared AI gateway status](https://github.com/to-shreds/Misc/blob/main/SharedAI/HANDOFF.md) covers the real providers.
+
+## v24 baseline
 The current verified build is `html_toolbox_v24_force_extract.html`, persisted in `to-shreds/Misc/HTMLTools/` on 2026-09-30.
 
 ## What works
