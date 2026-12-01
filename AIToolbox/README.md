@@ -5,12 +5,12 @@ Browser-first personal toolbox for 1min.AI, with the existing Android wrapper re
 ## Open
 https://to-shreds.github.io/Misc/AIToolbox/web/
 
-1. Select Connect account.
-2. Enter the same private access token used for the Pongbot drill generator, not the 1min.AI API key.
-3. Optionally remember the token on a trusted browser. Otherwise it is retained for the current tab.
+1. Select Unlock AI Toolbox.
+2. Enter your dedicated AI Toolbox access code, not a third-party account login or the 1min.AI API key.
+3. Optionally remember the token on a trusted browser. Otherwise it is retained for the current tab. The older shared access token is no longer accepted.
 4. Choose a tool or use Settings to refresh the live chat model list.
 
-The shared Vercel project keeps the existing ONEMIN_API_KEY and STUDIO_ACCESS_TOKEN private. Toolbox uses only 1min.AI. It does not fall back to OpenAI or alter the existing Pongbot generator. The browser sends prompts/files to the authenticated backend, which calls the fixed 1min.AI endpoints. API keys are never embedded in the site.
+The shared Vercel project keeps the existing ONEMIN_API_KEY and dedicated TOOLBOX_ACCESS_TOKEN private. Toolbox uses only 1min.AI. It does not fall back to OpenAI or alter the existing Pongbot generator. The browser sends prompts/files to the authenticated backend, which calls the fixed 1min.AI endpoints. API keys are never embedded in the site.
 
 ## Tools
 Chat, document/web chat, image generation/editing/upscale/background tools/face swap, voice cloning, speech generation/transcription, text/image-to-video, official model catalog browser, and Advanced API. The compatible chat model list refreshes live; 72-ID fallback, 44 dedicated tool/model combinations, and 36 feature groups for documentation-driven requests are available. Individual model capabilities and documentation may change. History can retrieve an asynchronous record without resubmitting a paid request.
