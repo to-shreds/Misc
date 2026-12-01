@@ -1,0 +1,9 @@
+{
+  "name": "jon-apps-ai",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "test": "node --test test/assist.test.mjs"
+  }
+}
