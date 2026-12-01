@@ -1,4 +1,7 @@
-# PathShift v0.3.1
+# PathShift v0.4.0
+
+Optional AI setup fills a rename rule or capture-group sorting preset from your typed instruction. File names, contents, paths and scan results stay on the device. Review the proposal, then use the existing Preview and explicit Save confirmations.
+
 
 Native, offline Android 11+ file finder and batch renamer. The app only scans file/folder names and metadata, never file contents. It has no network permission, analytics or third-party runtime dependencies. Android's user-granted All files access is required for selected locations.
 
