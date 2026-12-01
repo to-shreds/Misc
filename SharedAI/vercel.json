@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "functions": {
+    "api/assist.mjs": {
+      "maxDuration": 75
+    }
+  }
+}
