@@ -30,7 +30,7 @@ jobs:
           const origin='https://to-shreds.github.io';
           const r=await fetch(url,{headers:{Origin:origin}});
           assert.equal(r.status,200); assert.equal(r.headers.get('access-control-allow-origin'),origin);
-          const health=await r.json(); assert.equal(health.configured,true); assert.equal(health.version,'toolbox-web-v1');
+          const health=await r.json(); assert.equal(health.configured,true); assert.equal(health.version,'toolbox-web-v2');
           const denied=await fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer invalid-test-token'},body:JSON.stringify({op:'check',args:{}})});
           assert.equal(denied.status,401);
           const preflight=await fetch(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});
