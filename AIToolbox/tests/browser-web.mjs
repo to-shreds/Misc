@@ -25,8 +25,8 @@ try{
   if(b.op==="upload"){assert.equal(Buffer.from(b.args.data,"base64").toString(),"fixture");return route.fulfill({status:200,headers:cors,json:{asset:{key:"images/test.png",mimetype:"image/png"}}});}
   if(b.op==="request"&&b.args.path==="/openai/v1/models")return route.fulfill({status:200,headers:cors,json:{data:[{id:"gpt-4.1-mini"},{id:"gpt-6.2-sol"}]}});
   if(b.op==="request"&&b.args.path==="/openai/v1/chat/completions")return route.fulfill({status:200,headers:cors,json:{choices:[{message:{content:"Fixture reply"},finish_reason:"stop"}],usage:{prompt_tokens:4,completion_tokens:2}}});
-  if(b.op==="request"&&b.args.path==="/api/features")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"PROCESSING"}}});
-  if(b.op==="request"&&b.args.path==="/api/results/fixture-id")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"SUCCESS",temporaryUrl:"https://storage.1min.ai/images/result.png?X-Amz-Signature=fixture",aiRecordDetail:{resultObject:["images/result.png"]}}}});
+  if(b.op==="request"&&b.args.path==="/api/features")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"PROCESSING",metadata:{credit:999},teamUser:{creditLimit:150000000,usedCredit:1200000,updatedAt:"2026-11-30T12:00:00Z"}}}});
+  if(b.op==="request"&&b.args.path==="/api/results/fixture-id")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"SUCCESS",metadata:{credit:84},temporaryUrl:"https://storage.1min.ai/images/result.png?X-Amz-Signature=fixture",aiRecordDetail:{resultObject:["images/result.png"]}}}});
   if(b.op==="download")return route.fulfill({status:200,headers:{...cors,"Content-Type":"image/png","X-Toolbox-Binary":"1","Content-Disposition":"attachment; filename=fixture.png"},body:Buffer.from("fixture-image")});
   return route.fulfill({status:400,headers:cors,json:{error:"Unexpected mock request"}});
  });
@@ -42,11 +42,39 @@ try{
  assert.equal(reply.choices[0].message.content,"Fixture reply");
  const asset=await page.evaluate(async()=>{const [f]=registerWebFiles([new File(["fixture"],"test.png",{type:"image/png"})]);return bridge("upload",{token:f.token});});
  assert.equal(asset.asset.key,"images/test.png");
+ await page.getByRole("button",{name:"Credits",exact:true}).click();
+ await page.getByPlaceholder("Enter actual balance").fill("4000000");
+ await page.getByRole("button",{name:"Set / reconcile balance"}).click();
+ assert.match(await page.locator("#creditStrip").innerText(),/Wallet est\. 4,000,000/);
  const job=await page.evaluate(async()=>{const j=addJob("Fixture","gpt-image-2","image");setRecord(j,await bridge("request",{method:"POST",path:"/api/features",body:{type:"IMAGE_GENERATOR",model:"gpt-image-2",promptObject:{prompt:"fixture"},async:true}}));await pollJob(j,1);return j;});
  assert.equal(job.status,"SUCCESS");assert.equal(job.urls.length,1);
+ assert.equal(job.credit,84);assert.equal(job.creditLimit,150000000);assert.equal(job.usedCredit,1200000);
+ const bill=await page.evaluate(()=>({member:creditState().member,wallet:walletSummary()}));
+ assert.equal(bill.member.remaining,148800000);assert.equal(bill.wallet.reported,84);assert.equal(bill.wallet.amount,3999916);assert.equal(bill.wallet.complete,true);
+ assert.match(await page.locator("#creditStrip").innerText(),/84 credits reported/);
+ await page.evaluate(async()=>{const j=jobs.find(x=>x.recordId==="fixture-id");await pollJob(j,1);});
+ assert.equal(await page.evaluate(()=>walletSummary().reported),84);
+ await page.evaluate(()=>{const j=jobs.find(x=>x.recordId==="fixture-id");setRecord(j,{aiRecord:{uuid:"fixture-id",status:"SUCCESS",metadata:null}})});
+ assert.equal(await page.evaluate(()=>jobs.find(x=>x.recordId==="fixture-id").credit),84);
+ await page.evaluate(()=>{const j=addJob("Historical recovery","fixture","text",false);setRecord(j,{aiRecord:{uuid:"historical",status:"SUCCESS",metadata:{credit:500},teamUser:{creditLimit:150000000,usedCredit:1,updatedAt:"2026-11-29T00:00:00Z"}}})});
+ assert.equal(await page.evaluate(()=>walletSummary().reported),84);
+ assert.equal(await page.evaluate(()=>creditState().member.remaining),148800000);
+ const pendingCheck=await page.evaluate(()=>{const j=addJob("Pending","fixture","image");setRecord(j,{aiRecord:{uuid:"pending",status:"PROCESSING",metadata:{credit:9999}}});const pending=chargeInfo(j);setRecord(j,{aiRecord:{uuid:"pending",status:"SUCCESS",metadata:{credit:0}}});return {pending,final:chargeInfo(j)}});
+ assert.equal(pendingCheck.pending.kind,"pending");assert.equal(pendingCheck.final.kind,"reported");assert.equal(pendingCheck.final.amount,0);
+ const missing=await page.evaluate(()=>{const j=addJob("Chat","gpt-4.1-mini","text");jobUpdate(j,{status:"SUCCESS",usage:{prompt_tokens:4,completion_tokens:2}});return {charge:chargeInfo(j),wallet:walletSummary()}});
+ assert.equal(missing.charge.kind,"unknown");assert.equal(missing.wallet.complete,false);assert.equal(missing.wallet.unknown,1);
+ const estimation=await page.evaluate(()=>{creditState().rates["gpt-4.1-mini"]={input:1000,output:2000};const j=addJob("Estimated chat","gpt-4.1-mini","text");const usage={prompt_tokens:4,completion_tokens:2,completion_tokens_details:{reasoning_tokens:1}};jobUpdate(j,{status:"SUCCESS",usage,creditEstimate:estimateChatCharge(j.model,usage)});return chargeInfo(j)});
+ assert.deepEqual(estimation,{kind:"estimated",amount:8});
+ assert.equal(await page.evaluate(()=>walletSummary().estimated),8);
+ const result=await page.evaluate(()=>{const j=addJob("Outage","fixture","text");jobUpdate(j,{status:"UNKNOWN"});return walletSummary()});assert.equal(result.unknown,2);
  const dl=page.waitForEvent("download");
  await page.evaluate(url=>browserDownload(url,"fixture.png"),job.urls[0]);
  assert.equal((await dl).suggestedFilename(),"fixture.png");
+ await page.reload();await page.waitForFunction(()=>document.querySelector("#creditStrip")?.textContent.includes("Wallet estimate incomplete"));
+ assert.equal(await page.evaluate(()=>walletSummary().reported),84);assert.equal(await page.evaluate(()=>walletSummary().unknown),2);assert.equal(await page.evaluate(()=>creditState().member.remaining),148800000);
+ await page.getByRole("button",{name:"Credits",exact:true}).click();
+ assert.match(await page.locator("#main").innerText(),/Not exposed by API/);
+ assert.match(await page.locator("#main").innerText(),/148,800,000/);
  for(const t of await page.evaluate(()=>catalog.map(t=>t.id))){
   if(t==="provider")continue;
   await page.evaluate(id=>activate(id),t);
@@ -56,6 +84,6 @@ try{
  assert.match(await page.locator("#main").innerText(),/3 MiB/);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false);
  assert.deepEqual(errors,[]);
- console.log("Browser regression passed: connection, session storage, live-list mock, chat, upload, asynchronous job, download, tool screens, mobile layout.");
+ console.log("Browser regression passed: connection, session storage, live-list mock, chat, upload, asynchronous job, download, tool screens, mobile layout; exact charge, zero charge, pending reservation, missing metadata, stale/recovered record, no double count, estimates, unknown charge and reload persistence.");
  console.log("No paid requests were made.");
 }finally{await browser.close()}
