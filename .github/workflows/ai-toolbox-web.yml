@@ -1,0 +1,43 @@
+name: AI Toolbox web verification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'AIToolbox/tests/web.test.mjs'
+      - 'AIToolbox/tests/browser-web.mjs'
+      - 'AIToolbox/web/**'
+      - 'pongbot/ai/api/toolbox.mjs'
+      - '.github/workflows/ai-toolbox-web.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test AIToolbox/tests/web.test.mjs
+      - run: npm install --prefix AIToolbox/tests --no-save --package-lock=false playwright-core@1.56.1
+      - run: node AIToolbox/tests/browser-web.mjs
+      - name: Check production without submitting any generation
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const url='https://pongbot-drill-generator.vercel.app/api/toolbox';
+          const origin='https://to-shreds.github.io';
+          const r=await fetch(url,{headers:{Origin:origin}});
+          assert.equal(r.status,200); assert.equal(r.headers.get('access-control-allow-origin'),origin);
+          const health=await r.json(); assert.equal(health.configured,true); assert.equal(health.version,'toolbox-web-v1');
+          const denied=await fetch(url,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer invalid-test-token'},body:JSON.stringify({op:'check',args:{}})});
+          assert.equal(denied.status,401);
+          const preflight=await fetch(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'}});
+          assert.equal(preflight.status,204); assert.equal(preflight.headers.get('access-control-allow-origin'),origin);
+          const foreign=await fetch(url,{headers:{Origin:'https://example.org'}});
+          assert.equal(foreign.status,403);
+          const pong=await fetch('https://pongbot-drill-generator.vercel.app/api/generate');
+          assert.equal(pong.status,200); const status=await pong.json(); assert.equal(status.version,'compact-v2'); assert.equal(status.configured,true);
+          console.log('Production health, rejection, preflight and existing Pongbot endpoint passed. No generation submitted.');
+          JS
