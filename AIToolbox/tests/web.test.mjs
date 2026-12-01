@@ -5,7 +5,8 @@ import handler,{auth,requestSpec,permittedUrl,docPath,uploadForm} from "../../po
 
 const access="fixture_access_token_12345678901234567890",key="fixture_provider_key_123456789";
 process.env.ONEMIN_API_KEY=key;
-process.env.STUDIO_ACCESS_TOKEN=access;
+process.env.TOOLBOX_ACCESS_TOKEN=access;
+process.env.STUDIO_ACCESS_TOKEN="fixture_other_app_token_12345678901234567890";
 const origin="https://to-shreds.github.io";
 function response(){
  const r={headers:{},statusCode:200,payload:null,headersSent:false,setHeader(k,v){this.headers[k.toLowerCase()]=v},status(n){this.statusCode=n;return this},json(o){this.payload=o;return this},end(){return this},destroy(){this.destroyed=true}};
@@ -23,6 +24,9 @@ test("authentication and CORS boundary",async()=>{
  assert.equal((await invoke("OPTIONS",null,"")).statusCode,204);
  assert.equal((await invoke("POST",{op:"check",args:{}},"")).statusCode,401);
  assert.equal((await invoke("POST",{op:"check",args:{}},"Bearer wrong")).statusCode,401);
+ assert.equal((await invoke("POST",{op:"check",args:{}},"Bearer "+process.env.STUDIO_ACCESS_TOKEN)).statusCode,401);
+ const saved=process.env.TOOLBOX_ACCESS_TOKEN;
+ try{delete process.env.TOOLBOX_ACCESS_TOKEN;assert.equal((await invoke("GET",null,"")).payload.configured,false);assert.equal((await invoke("POST",{op:"check",args:{}},"Bearer "+process.env.STUDIO_ACCESS_TOKEN)).statusCode,503)}finally{process.env.TOOLBOX_ACCESS_TOKEN=saved}
  assert.equal((await invoke("POST",{op:"check",args:{}},"Bearer "+access,"https://other.example")).statusCode,403);
  assert.equal((await invoke("POST",{op:"check",args:{}})).payload.ok,true);
 });
@@ -79,5 +83,6 @@ test("HTML parses, no embedded provider key and both bridges remain",()=>{
  assert.match(js,/async function browserBridge/);
  assert.match(js,/Native\.postMessage/);
  assert.match(js,/https:\/\/pongbot-drill-generator\.vercel\.app\/api\/toolbox/);
+ assert.equal(html.includes("Pongbot access token"),false);
  assert.equal(js.includes(key),false);assert.equal(js.includes(access),false);
 });
