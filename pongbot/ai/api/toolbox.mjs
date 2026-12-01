@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-const VERSION="toolbox-web-v1";
+const VERSION="toolbox-web-v2";
 const API="https://api.1min.ai";
 const DOCS="https://docs.1min.ai";
 const MAX_UPLOAD=3*1024*1024; // base64 plus JSON must fit Vercel's standard 4.5 MB inbound limit
@@ -104,12 +104,12 @@ export default async function handler(req,res){
     res.setHeader("Access-Control-Expose-Headers","Content-Disposition, X-Toolbox-Binary");
   }
   if(req.method==="OPTIONS")return res.status(204).end();
-  const key=process.env.ONEMIN_API_KEY,access=process.env.STUDIO_ACCESS_TOKEN;
+  const key=process.env.ONEMIN_API_KEY,access=process.env.TOOLBOX_ACCESS_TOKEN;
   const configured=Boolean(key&&access&&access.length>=32);
   if(req.method==="GET")return res.status(200).json({service:"AI Toolbox",version:VERSION,configured,maxUploadBytes:MAX_UPLOAD});
   if(req.method!=="POST")return res.status(405).json({error:"POST required."});
   if(!configured)return res.status(503).json({error:"Toolbox backend is not configured."});
-  if(!auth(req.headers.authorization,access))return res.status(401).json({error:"Incorrect or missing toolbox access token. Use the same token as Pongbot."});
+  if(!auth(req.headers.authorization,access))return res.status(401).json({error:"Incorrect or missing AI Toolbox access code."});
   let op,args;
   try{({op,args}=parseBody(req))}catch{return res.status(400).json({error:"Invalid request body."})}
   // All upstream calls use fixed destinations or the strict signed-result host allowlist.
