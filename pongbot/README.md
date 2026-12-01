@@ -46,14 +46,14 @@ Open http://127.0.0.1:8765 in your phone's browser. Sign in there. The hosted an
 
 ## AI: describe a drill and populate the editor
 
-The protected generator in ai/api/generate.mjs uses a server-owned Pongbot instruction set, strict structured output and explicit numeric validation. It sends only the drill description and fixed supported sport/ball/position context. It does not receive Pongbot account information. The browser converts the returned draft into editable shots; nothing is saved to Pongbot automatically.
+The protected generator in ai/api/generate.mjs uses a compact server-owned Pongbot instruction set, strict structured output and explicit numeric validation. It validates the browser's sport/ball/position context and sends the description plus fixed instructions to the selected AI provider. The model returns seven-number shot arrays; the backend expands them into the existing named shot objects, creates a deterministic shot/ball count summary and appends the mandatory physical-review warning. It does not receive Pongbot account information. The browser converts the returned draft into editable shots; nothing is saved to Pongbot automatically.
 
 Provider selection is fixed in the server code:
 
-- Primary: 1min.AI Chat Completions, gpt-6.2-sol, reasoning_effort low, max_completion_tokens 4096.
-- Fallback: direct OpenAI Responses, gpt-6-luna, reasoning effort medium, max_output_tokens 4096.
+- Primary: 1min.AI Chat Completions, gpt-6.2-sol, reasoning_effort low, max_completion_tokens 2048.
+- Fallback: direct OpenAI Responses, gpt-6-luna, reasoning effort medium, max_output_tokens 3072.
 - At most one request to each provider per generation. Fallback is automatic on quota exhaustion, rate limits, provider authentication/model availability/network/server failures or incomplete/invalid structured output. Explicit safety refusals and other rejected requests do not trigger fallback. A failed or timed-out primary request may still incur credits; there is no repeated retry.
-- The token cap is a maximum, including reasoning, not the number of tokens necessarily used. Compact repeated-shot sequences use repeatNum rather than duplicate entries. The editor identifies which provider returned the draft.
+- The token caps include reasoning and are not the actual tokens necessarily consumed. Compact repeated-shot sequences use repeatNum rather than duplicate entries. The editor identifies which provider returned the draft. If the primary truncates, the existing one-attempt fallback applies; both calls may incur charges.
 
 ### One-time configuration
 
@@ -69,10 +69,10 @@ No model or reasoning settings are needed. STUDIO_ORIGIN is optional and default
 
 In Drill Studio select AI settings and enter only the same STUDIO_ACCESS_TOKEN (not either API key). Optional Remember retains it in the tab's sessionStorage. Enter a drill description and select Generate draft. No backend URL, provider, model or reasoning entry is required.
 
-The paid endpoint requires the access token, rejects unexpected origins, and limits description length and model output size. There is no distributed rate limiter; keep the token private and monitor provider credit usage. The 1min.AI adapter may reserve credits based on maximum output and bills actual reported tokens, including reasoning; the user's plan-specific model credit rates have not been verified.
+The paid endpoint requires the access token, rejects unexpected origins, and limits description length and model output size. There is no distributed rate limiter; keep the token private and monitor provider credit usage. The 1min.AI adapter may reserve credits based on maximum output and bills actual reported tokens, including reasoning. Its compatible endpoint reports tokens, not billed credits or account balance. The AI usage section tracks provider attempts and reported input/output tokens in browser localStorage, including a charged/failed primary attempt when usage is returned and a successful fallback, even if you discard the draft. Missing usage is marked unknown. Optionally enter verified 1min.AI credit rates per 1,000 input/output tokens to estimate charges for reported usage; included usage, rounding and changed rates can make the estimate differ from billing. No rate is prefilled and no extra AI call is made. This tracker is not the actual team balance and does not cover usage from other browsers/apps.
 
 ## Verification and remaining limitations
 
-The original Termux login, export and create-new-padel-drill workflow was confirmed by the user. The committed browser code was exercised with a mocked DOM and vendor/AI responses, including offline design, import, draft-only generation, login, token persistence default, review, one create, exact readback, duplicate guard and disconnect. Core serialization and bounds tests were run with synthetic records matching the live response format. The backend output validator was tested locally in code mode. Actual GitHub Pages delivery, browser CORS, loopback bridge and paid AI response have not yet been verified end-to-end. No live credentials or API key are in this repository. Physical shot validity must be checked in the official app.
+The original Termux login, export and create-new-padel-drill workflow was confirmed by the user. The committed browser code was exercised with a mocked DOM and vendor/AI responses, including offline design, import, draft-only generation, login, token persistence default, review, one create, exact readback, duplicate guard and disconnect. Core serialization and bounds tests were run with synthetic records matching the live response format. Compact-v2 backend was tested in code mode with simulated provider responses (strict array decoding, bounds, fallback, refusal, incomplete responses, usage, auth and health); the browser usage helper was tested with mocked storage/DOM. The new production deployment reports READY, and its health endpoint returns compact-v2/configured:true. These are not live paid-provider or real-browser tests. Actual GitHub Pages delivery, browser CORS, loopback bridge and paid AI response have not yet been verified end-to-end. No live credentials or API key are in this repository. Physical shot validity must be checked in the official app.
 
 Run the standalone schema tests with node pongbot/core.test.cjs from the repository root.
