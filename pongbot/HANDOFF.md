@@ -1,3 +1,13 @@
+# Free-first AI routing (2026-12-01)
+
+**Implemented and deployed; OpenRouter activation pending its project-specific key.** Source commit `7e27b580737f9215c244c8d60f26e043b5829227`, deployment-source checkpoint `3737dc2f2ad75f2fd2ac6430eee1b31cebc15e2f`. Vercel production deployment `dpl_GZAXp55JpfANhY9Riidji2pndne3` READY, stable alias https://pongbot-drill-generator.vercel.app. First build passed the seven tests but failed because public output was empty; added a minimal robots.txt to satisfy Vercel without exposing API source. Successful redeployment passed all seven tests (zero failures). Existing shared /api/toolbox source unchanged; both production health endpoints returned HTTP 200: generate free-first-v3/configured:true/openrouterConfigured:false, toolbox toolbox-web-v2/configured:true. No live generation or paid request performed; Pages delivery and physical drills not verified.
+
+Routing: OpenRouter `openrouter/free` with required structured-output support and 22-second timeout, then unchanged 1min GPT-6.2 Sol low reasoning, then unchanged direct OpenAI GPT-6 Luna medium reasoning. One call per provider; validated seven-field shot arrays, strict bounds/integer/count checks, deterministic summary, physical review warning, existing verified context and authorization retained. Missing OpenRouter key skips free provider so current paid route remains usable. Explicit refusals and nonretryable rejected requests stop; unexpected reported positive OpenRouter cost also stops. Browser usage history migrates the existing records to include OpenRouter Free and reports actual returned free model when supplied; prior 1min rates and estimates retained. Syntax/real-browser UI acceptance not independently verified. A numerically valid draft does not guarantee suitability or trajectory.
+
+Next: add sensitive `OPENROUTER_API_KEY` Production variable using the existing OpenRouter key at https://vercel.com/jonathanjablon-1717/pongbot-drill-generator/settings/environment-variables then redeploy from the same six files under pongbot/ai (including both functions, package.json, vercel.json, test/generate.test.mjs, public/robots.txt); verify health openrouterConfigured:true, then make one real free generation and confirm valid draft/usage. Do not read or disclose the separate Stremio key or affect Toolbox. No need to change existing studio access token or other provider secrets. Preserve existing project boundaries and avoid a paid smoke test unless requested.
+
+---
+
 # Pongbot Drill Studio handoff
 
 ## Current implementation
