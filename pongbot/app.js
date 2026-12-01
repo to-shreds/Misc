@@ -5,8 +5,8 @@ const $=id=>document.getElementById(id), c=Core;
 const AI_ENDPOINT="https://pongbot-drill-generator.vercel.app/api/generate";
 const SESSION="pongbot.studio.session.v1", AI="pongbot.studio.ai.v1", DRAFT="pongbot.studio.draft.v1", PENDING="pongbot.studio.pending.v1";
 const USAGE_KEY="pongbot.studio.usage.v1";
-const emptyUsage=()=>({providers:{"1min.AI":{attempts:0,reported:0,input:0,output:0},OpenAI:{attempts:0,reported:0,input:0,output:0}},unconfirmed:0,last:[],rates:{input:null,output:null}});
-function loadUsage(){try{const v=JSON.parse(localStorage.getItem(USAGE_KEY)||"null");return v&&v.providers?.["1min.AI"]&&v.providers?.OpenAI&&v.rates&&Array.isArray(v.last)?v:null}catch{return null}}
+const emptyUsage=()=>({providers:{"OpenRouter Free":{attempts:0,reported:0,input:0,output:0},"1min.AI":{attempts:0,reported:0,input:0,output:0},OpenAI:{attempts:0,reported:0,input:0,output:0}},unconfirmed:0,last:[],rates:{input:null,output:null}});
+function loadUsage(){try{const v=JSON.parse(localStorage.getItem(USAGE_KEY)||"null");if(!v||!v.providers?.["1min.AI"]||!v.providers?.OpenAI||!v.rates||!Array.isArray(v.last))return null;return {...v,providers:{"OpenRouter Free":emptyUsage().providers["OpenRouter Free"],...v.providers}}}catch{return null}}
 let usage=loadUsage()||emptyUsage();
 function saveUsage(){try{localStorage.setItem(USAGE_KEY,JSON.stringify(usage))}catch{}}
 function tokenCount(v){return Number.isSafeInteger(v)&&v>=0?v:null}
@@ -24,8 +24,8 @@ function rateValue(v){if(v.trim()==="")return null;const n=Number(v);return Numb
 function estimateCredit(input,output){const r=usage.rates;return r.input!==null&&r.output!==null&&Number.isFinite(r.input)&&Number.isFinite(r.output)?(input*r.input+output*r.output)/1000:null}
 function renderUsage(){
  const target=$("usageSummary"),detail=$("usageDetail");if(!target||!detail)return;
- const p=usage.providers["1min.AI"],f=usage.providers.OpenAI,estimate=estimateCredit(p.input,p.output);
- target.textContent="AI usage: "+(p.attempts+f.attempts)+" provider attempts · "+numberText(p.input+p.output+f.input+f.output)+" reported tokens"+(estimate!==null&&p.reported?" · ~"+numberText(estimate)+" 1min.AI credits (estimate)":"");
+ const p=usage.providers["1min.AI"],estimate=estimateCredit(p.input,p.output),all=Object.values(usage.providers);
+ target.textContent="AI usage: "+all.reduce((n,v)=>n+v.attempts,0)+" provider attempts · "+numberText(all.reduce((n,v)=>n+v.input+v.output,0))+" reported tokens"+(estimate!==null&&p.reported?" · ~"+numberText(estimate)+" 1min.AI credits (estimate)":"");
  const lines=[...Object.entries(usage.providers).map(([name,v])=>name+": "+v.attempts+" attempts, "+numberText(v.input)+" input / "+numberText(v.output)+" output tokens"+(v.attempts-v.reported?", "+(v.attempts-v.reported)+" without complete usage":""))];
  if(usage.last.length)lines.push("Last request: "+usage.last.map(a=>{let x=a.provider+" ("+a.outcome+"): ";if(a.inputTokens===null||a.outputTokens===null)return x+"usage unknown";const cost=a.provider==="1min.AI"?estimateCredit(a.inputTokens,a.outputTokens):null;return x+numberText(a.inputTokens)+" input / "+numberText(a.outputTokens)+" output"+(a.reasoningTokens!==null?" ("+numberText(a.reasoningTokens)+" reasoning included)":"")+(cost!==null?" · ~"+numberText(cost)+" credits (estimate)":"")}).join("; "));
  if(usage.unconfirmed)lines.push(usage.unconfirmed+" request(s) had no confirmed provider response; charges may be missing.");
@@ -276,6 +276,7 @@ $("generate").onclick=()=>task(async()=>{
  let r;try{r=await fetch(AI_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+ai.secret},body:JSON.stringify({description,context:ctx}),credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(145000)})}catch{recordUsage([],true);throw Error("AI endpoint unreachable. Check setup, access token and CORS. Usage is unconfirmed.")}
  const output=await r.json().catch(()=>null);
  if(Array.isArray(output?.attempts)&&output.attempts.length)recordUsage(output.attempts);
+ else if(r.ok&&output?.generation?.provider==="OpenRouter Free")recordUsage([{provider:"OpenRouter Free",outcome:"success"}]);
  else if(r.ok&&output?.generation?.provider==="1min.AI")recordUsage([{provider:"1min.AI",outcome:"success"}]);
  else if(r.ok&&output?.generation?.provider==="OpenAI")recordUsage([{provider:"1min.AI",outcome:"unknown"},{provider:"OpenAI",outcome:"success"}]);
  else if(r.ok||r.status===502||r.status===422)recordUsage([],true);
@@ -284,7 +285,7 @@ $("generate").onclick=()=>task(async()=>{
  const next=c.aiDraft(output,ctx);
  if(rev!==revision)throw Error("Your draft changed while AI was generating. No draft was overwritten.");
  if(!confirm("Replace the current draft with the generated draft? Undo is available."))return message("AI draft discarded. Existing drill unchanged.");
- setDraft(next);const provider=output.generation?.provider==="1min.AI"?"1min.AI":output.generation?.provider==="OpenAI"?"OpenAI (automatic fallback)":"AI";message("Draft generated by "+provider+". Read its notes, check every shot, and adjust before saving.","good");
+ setDraft(next);const provider=output.generation?.provider==="OpenRouter Free"?"OpenRouter Free"+(typeof output.generation?.model==="string"?" ("+output.generation.model.slice(0,160)+")":""):output.generation?.provider==="1min.AI"?"1min.AI"+(output.generation?.fallbackReason?" (automatic fallback)":""):output.generation?.provider==="OpenAI"?"OpenAI (automatic fallback)":"AI";message("Draft generated by "+provider+". Read its notes, check every shot, and adjust before saving.","good");
 });
 render();setupUsage();
 if(pending)message("A prior save needs verification. Connect to its device and select Check previous save.","warn");

@@ -38,6 +38,6 @@ jobs:
           const foreign=await fetch(url,{headers:{Origin:'https://example.org'}});
           assert.equal(foreign.status,403);
           const pong=await fetch('https://pongbot-drill-generator.vercel.app/api/generate');
-          assert.equal(pong.status,200); const status=await pong.json(); assert.equal(status.version,'compact-v2'); assert.equal(status.configured,true);
+          assert.equal(pong.status,200); const status=await pong.json(); assert.ok(['compact-v2','free-first-v3'].includes(status.version)); assert.equal(status.configured,true); if(status.version==='free-first-v3') assert.equal(typeof status.openrouterConfigured,'boolean');
           console.log('Production health, rejection, preflight and existing Pongbot endpoint passed. No generation submitted.');
           JS

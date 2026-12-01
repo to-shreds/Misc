@@ -50,22 +50,24 @@ The protected generator in ai/api/generate.mjs uses a compact server-owned Pongb
 
 Provider selection is fixed in the server code:
 
-- Primary: 1min.AI Chat Completions, gpt-6.2-sol, reasoning_effort low, max_completion_tokens 2048.
+- First choice: OpenRouter `openrouter/free`, requiring structured-output support, max_tokens 2048, 22-second timeout. Skipped if its key is not configured. No paid OpenRouter model is requested; a reported positive cost stops generation.
+- Next: 1min.AI Chat Completions, gpt-6.2-sol, reasoning_effort low, max_completion_tokens 2048.
 - Fallback: direct OpenAI Responses, gpt-6-luna, reasoning effort medium, max_output_tokens 3072.
-- At most one request to each provider per generation. Fallback is automatic on quota exhaustion, rate limits, provider authentication/model availability/network/server failures or incomplete/invalid structured output. Explicit safety refusals and other rejected requests do not trigger fallback. A failed or timed-out primary request may still incur credits; there is no repeated retry.
+- At most one request to each configured provider per generation. Fallback is automatic on quota exhaustion, rate limits, provider authentication/model availability/network/server failures or incomplete/invalid structured output. Explicit safety refusals and other rejected requests do not trigger fallback. A failed or timed-out primary request may still incur credits; there is no repeated retry.
 - The token caps include reasoning and are not the actual tokens necessarily consumed. Compact repeated-shot sequences use repeatNum rather than duplicate entries. The editor identifies which provider returned the draft. If the primary truncates, the existing one-attempt fallback applies; both calls may incur charges.
 
 ### One-time configuration
 
-The generator is deployed to the Vercel project pongbot-drill-generator. The fixed endpoint is https://pongbot-drill-generator.vercel.app/api/generate, already built into app.js. Do not put API keys in the frontend or GitHub.
+The generator is deployed to the Vercel project pongbot-drill-generator. The fixed endpoint is https://pongbot-drill-generator.vercel.app/api/generate, already built into app.js. Do not put API keys in the frontend or GitHub. The separate Stremio Vercel project's sensitive OpenRouter key is not automatically inherited here.
 
-Open https://vercel.com/jonathanjablon-1717/pongbot-drill-generator/settings/environment-variables and add three sensitive Production variables:
+Open https://vercel.com/jonathanjablon-1717/pongbot-drill-generator/settings/environment-variables and add the following sensitive Production variables:
 
+- OPENROUTER_API_KEY: your OpenRouter API key (optional to retain legacy behavior; required to enable free-first routing).
 - ONEMIN_API_KEY: your 1min.AI API key.
 - OPENAI_API_KEY: your direct OpenAI API key.
 - STUDIO_ACCESS_TOKEN: a separate random secret at least 32 characters long (for example, generate with python -c "import secrets; print(secrets.token_urlsafe(32))").
 
-No model or reasoning settings are needed. STUDIO_ORIGIN is optional and defaults to the GitHub Pages origin; the local loopback origin is also permitted. All three required variables must be present. Redeploy after setting them because environment changes do not apply retroactively to a deployed function. A GET request to the generator endpoint is a no-cost configuration check, not an AI request; configured:true indicates the variables are present, not that either provider key is valid.
+No model or reasoning settings are needed. STUDIO_ORIGIN is optional and defaults to the GitHub Pages origin; the local loopback origin is also permitted. The three existing variables remain required; OpenRouter is skipped until OPENROUTER_API_KEY is set. Redeploy after setting them because environment changes do not apply retroactively to a deployed function. A GET request to the generator endpoint is a no-cost configuration check, not an AI request; configured:true indicates the three existing variables are present; openrouterConfigured:true additionally confirms the OpenRouter key is present. Neither field validates the provider keys.
 
 In Drill Studio select AI settings and enter only the same STUDIO_ACCESS_TOKEN (not either API key). Optional Remember retains it in the tab's sessionStorage. Enter a drill description and select Generate draft. No backend URL, provider, model or reasoning entry is required.
 

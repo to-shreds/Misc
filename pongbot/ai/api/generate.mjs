@@ -15,11 +15,13 @@ function normalizeUsage(data,primary){
  const output=count(primary?u?.completion_tokens:u?.output_tokens);
  return {inputTokens:input,outputTokens:output,totalTokens:count(u?.total_tokens)??(input!==null&&output!==null?input+output:null),reasoningTokens:count(primary?u?.completion_tokens_details?.reasoning_tokens:u?.output_tokens_details?.reasoning_tokens),credits:null};
 }
+const FREE_MODEL="openrouter/free";
 const PRIMARY_MODEL="gpt-6.2-sol";
 const FALLBACK_MODEL="gpt-6-luna";
 const PRIMARY_MAX_TOKENS=2048;
 const FALLBACK_MAX_TOKENS=3072;
-const VERSION="compact-v2";
+const VERSION="free-first-v3";
+const FREE_TIMEOUT=22000; // Preserve the existing 145-second browser and 150-second function budgets.
 class ProviderError extends Error {
  constructor(reason,allowFallback=true){super(reason);this.reason=reason;this.allowFallback=allowFallback;}
 }
@@ -36,7 +38,7 @@ async function callProvider(url,key,body,timeout,attempt){
   if(response.status===401||response.status===402||response.status===404||response.status===408||response.status===429||response.status>=500)throw new ProviderError("http_"+response.status);
   throw new ProviderError("invalid_provider_response",response.ok);
  }
- Object.assign(attempt,normalizeUsage(data,attempt.provider==="1min.AI"));
+ Object.assign(attempt,normalizeUsage(data,attempt.provider!=="OpenAI"));
  if(isPolicyError(data?.error))throw new ProviderError("refused",false);
  if(!response.ok||data?.error){
   const code=String(data?.error?.code||"").toLowerCase();
@@ -56,6 +58,22 @@ function parseDraft(raw){
  const shots=draft.shots.map(row=>Object.fromEntries(FIELDS.map((k,i)=>[k,row[i]])));
  const balls=shots.reduce((n,row)=>n+row.repeatNum,0);
  return {name:draft.name.trim(),summary:shots.length+" shot settings, "+balls+" balls per sequence.",warnings:[...draft.warnings,REVIEW_WARNING],shots};
+}
+async function generateFree(key,description,attempt){
+ const data=await callProvider("https://openrouter.ai/api/v1/chat/completions",key,{
+  model:FREE_MODEL,max_tokens:PRIMARY_MAX_TOKENS,stream:false,
+  provider:{require_parameters:true},
+  messages:[{role:"system",content:INSTRUCTIONS},{role:"user",content:description}],
+  response_format:{type:"json_schema",json_schema:{name:"pongbot_drill",strict:true,schema:SCHEMA}}
+ },FREE_TIMEOUT,attempt);
+ // The free router is the only OpenRouter model requested. Reject unexpected positive billed cost.
+ const cost=data?.usage?.cost;
+ if((typeof cost==="number"||typeof cost==="string")&&Number.isFinite(Number(cost))&&Number(cost)>0)throw new ProviderError("unexpected_openrouter_cost",false);
+ if(typeof data?.model==="string"&&/^[A-Za-z0-9._:/-]{1,160}$/.test(data.model))attempt.model=data.model;
+ const choice=data?.choices?.[0];
+ if(choice?.message?.refusal||choice?.finish_reason==="content_filter"||choice?.native_finish_reason==="content_filter")throw new ProviderError("refused",false);
+ if(choice?.finish_reason!=="stop")throw new ProviderError("incomplete_draft");
+ return parseDraft(choice.message?.content);
 }
 async function generatePrimary(key,description,attempt){
  const data=await callProvider("https://api.1min.ai/openai/v1/chat/completions",key,{
@@ -88,9 +106,9 @@ export default async function handler(req,res){
  if(origin===allowed||loop){res.setHeader("Access-Control-Allow-Origin",origin);res.setHeader("Access-Control-Allow-Methods","GET, POST, OPTIONS");res.setHeader("Access-Control-Allow-Headers","Authorization, Content-Type");}
  if(origin&&origin!==allowed&&!loop)return res.status(403).json({error:"Origin not allowed."});
  if(req.method==="OPTIONS")return res.status(204).end();
- const primary=process.env.ONEMIN_API_KEY, fallback=process.env.OPENAI_API_KEY, access=process.env.STUDIO_ACCESS_TOKEN;
+ const free=process.env.OPENROUTER_API_KEY, primary=process.env.ONEMIN_API_KEY, fallback=process.env.OPENAI_API_KEY, access=process.env.STUDIO_ACCESS_TOKEN;
  const configured=Boolean(primary&&fallback&&access&&access.length>=32);
- if(req.method==="GET")return res.status(200).json({service:"Pongbot Drill Generator",version:VERSION,configured});
+ if(req.method==="GET")return res.status(200).json({service:"Pongbot Drill Generator",version:VERSION,configured,openrouterConfigured:Boolean(free)});
  if(req.method!=="POST")return res.status(405).json({error:"POST required."});
  if(!configured)return res.status(503).json({error:"Generator requires ONEMIN_API_KEY, OPENAI_API_KEY and STUDIO_ACCESS_TOKEN."});
  const token=String(req.headers.authorization||"");
@@ -103,12 +121,26 @@ export default async function handler(req,res){
  if(typeof description!=="string"||!description.trim()||description.length>3000||context?.sport!=="Padel"||context.ballType!=="padelDefault"||context.position!==103||context.model!=="AURA"||context.productSeries!=="A28")return res.status(400).json({error:"Unsupported description or machine context."});
  let reason;
  const attempts=[];
- const addAttempt=(provider,model)=>{const a={provider,model,outcome:"unknown",...normalizeUsage(null,provider==="1min.AI")};attempts.push(a);return a;};
+ const addAttempt=(provider,model)=>{const a={provider,model,outcome:"unknown",...normalizeUsage(null,provider!=="OpenAI")};attempts.push(a);return a;};
+ let freeFailure;
+ if(free){
+  const a=addAttempt("OpenRouter Free",FREE_MODEL);
+  try{
+   const draft=await generateFree(free,description.trim(),a);
+   a.outcome="success";
+   return res.status(200).json({...draft,generation:{provider:"OpenRouter Free",model:a.model},attempts});
+  }catch(e){
+   a.outcome=e instanceof ProviderError?e.reason:"unexpected_error";
+   if(!(e instanceof ProviderError))return res.status(502).json({error:"Unexpected generator error.",attempts});
+   if(!e.allowFallback)return res.status(e.reason==="refused"?422:502).json({error:e.reason==="refused"?"Model declined this description.":e.reason==="unexpected_openrouter_cost"?"Unexpected nonzero OpenRouter cost; generation stopped.":"OpenRouter rejected the request; check server configuration.",attempts});
+   freeFailure=e.reason;
+  }
+ }
  const p=addAttempt("1min.AI",PRIMARY_MODEL);
  try{
   const draft=await generatePrimary(primary,description.trim(),p);
   p.outcome="success";
-  return res.status(200).json({...draft,generation:{provider:"1min.AI",model:PRIMARY_MODEL,reasoning:"low"},attempts});
+  return res.status(200).json({...draft,generation:{provider:"1min.AI",model:PRIMARY_MODEL,reasoning:"low",...(freeFailure?{fallbackReason:freeFailure}:{})},attempts});
  }catch(e){
   p.outcome=e instanceof ProviderError?e.reason:"unexpected_error";
   if(!(e instanceof ProviderError))return res.status(502).json({error:"Unexpected generator error.",attempts});
@@ -122,6 +154,6 @@ export default async function handler(req,res){
   return res.status(200).json({...draft,generation:{provider:"OpenAI",model:FALLBACK_MODEL,reasoning:"medium",fallbackReason:reason},attempts});
  }catch(e){
   f.outcome=e instanceof ProviderError?e.reason:"unexpected_error";
-  return res.status(e?.reason==="refused"?422:502).json({error:e?.reason==="refused"?"Fallback model declined this description.":"Neither provider returned a valid drill.",primaryFailure:reason,fallbackFailure:e instanceof ProviderError?e.reason:"unexpected_error",attempts});
+  return res.status(e?.reason==="refused"?422:502).json({error:e?.reason==="refused"?"Fallback model declined this description.":"No configured provider returned a valid drill.",primaryFailure:reason,fallbackFailure:e instanceof ProviderError?e.reason:"unexpected_error",attempts});
  }
 }
