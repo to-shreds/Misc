@@ -3,6 +3,15 @@
 ## Purpose and controlling sources
 PathShift is a native, offline Android file-name finder, regex renamer, and guided batch organizer. The substantive source of truth is `to-shreds/Misc/PathShift`. Project readiness and artifact references live at `to-shreds/ProjectStatus/projects/pathshift/STATUS.md`.
 
+
+## Release 0.4.0 on December 1, 2026
+
+The optional AI setup fills a Java regex rename rule or a capture-group folder sorting preset. The gateway receives the typed instruction only. File contents, names, selected paths, and scan results stay on the device. The regular Preview, Save changes, and Save now controls govern each operation.
+
+The source merged at `a4aef5cb17677c1368d31075cea1f748fa2b77f3`. [CI run 46597005617](https://github.com/to-shreds/Misc/actions/runs/46597005617) passed 138 JVM assertions and the Android 15 emulator tests for read-only Find, staged rename, and nested-destination sorting. The production-signed [PathShift-0.4.0.apk](https://chatgpt.com/library?file_id=libfile_fde3_f-a7fea12248e8819187226a90f806b142_99f1f14d4cf0819198ac44cebfa740fa&account_id=personal) uses version code 9 and the 0.3.1 signing certificate. Its SHA-256 is `665ba11ec1a866b61a99942087dd242c49a925d39b5209dd97c183c53726fa28`.
+
+The device regression suite exercises the local workflows. Individual live AI setup uses the shared gateway’s separate authentication and provider configuration. See [Shared AI handoff](https://github.com/to-shreds/Misc/blob/main/SharedAI/HANDOFF.md).
+
 ## Release 0.3.1: destination folder nested in source (November 28, 2026)
 User-reported defect in v0.3.0: with source `/storage/emulated/0/IDMP/Pictures/Temp` and destination `/storage/emulated/0/IDMP/Pictures/Temp/FB`, **Sort by regex group** failed Preview with a blanket prohibition on destination-inside-source. This was overly restrictive.
 
@@ -22,7 +31,7 @@ Fixed in the current source commit `ed20799320a16c3b74f89511907029fb67b5f03c` an
 - APK and source ZIP uploaded to and verified in ChatGPT File Library: `/PathShift/PathShift-0.3.1.apk` and `/PathShift/PathShift-v0.3.1-source.zip`; both archived in private `ProjectStatus/projects/pathshift/artifacts/`. Private signing backup: Library `/PathShift/private-signing/PathShift-0.3.1-signing-PRIVATE.zip`.
 
 ## Non-negotiable constraints
-- No file-content reads, thumbnails, content copies, internet, analytics or third-party runtime dependencies. Scan names and metadata only.
+- No file-content reads, thumbnails, content copies, analytics, or third-party runtime dependencies. Local file workflows stay offline. The explicit AI action submits the typed instruction to the gateway. Scan names and metadata only.
 - Find is read-only. Advanced Rename and all presets modify nothing until Preview, **Save changes**, and the separate **Save now** confirmation.
 - No overwriting an existing destination, cross-volume content moves, unsafe paths, or silent merging. Existing collision groupings and Number duplicates remain.
 - Saving uses same-volume temporary staging and best-effort restoration but is not truly atomic against power failure or device force-stop. Android All files access requires user consent; protected or provider-backed directories may remain inaccessible.
