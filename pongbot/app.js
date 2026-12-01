@@ -4,6 +4,43 @@
 const $=id=>document.getElementById(id), c=Core;
 const AI_ENDPOINT="https://pongbot-drill-generator.vercel.app/api/generate";
 const SESSION="pongbot.studio.session.v1", AI="pongbot.studio.ai.v1", DRAFT="pongbot.studio.draft.v1", PENDING="pongbot.studio.pending.v1";
+const USAGE_KEY="pongbot.studio.usage.v1";
+const emptyUsage=()=>({providers:{"1min.AI":{attempts:0,reported:0,input:0,output:0},OpenAI:{attempts:0,reported:0,input:0,output:0}},unconfirmed:0,last:[],rates:{input:null,output:null}});
+function loadUsage(){try{const v=JSON.parse(localStorage.getItem(USAGE_KEY)||"null");return v&&v.providers?.["1min.AI"]&&v.providers?.OpenAI&&v.rates&&Array.isArray(v.last)?v:null}catch{return null}}
+let usage=loadUsage()||emptyUsage();
+function saveUsage(){try{localStorage.setItem(USAGE_KEY,JSON.stringify(usage))}catch{}}
+function tokenCount(v){return Number.isSafeInteger(v)&&v>=0?v:null}
+function recordUsage(attempts,unconfirmed=false){
+ usage=loadUsage()||usage;
+ const rows=Array.isArray(attempts)?attempts.filter(a=>a&&Object.hasOwn(usage.providers,a.provider)).map(a=>({provider:a.provider,inputTokens:tokenCount(a.inputTokens),outputTokens:tokenCount(a.outputTokens),reasoningTokens:tokenCount(a.reasoningTokens),outcome:typeof a.outcome==="string"?a.outcome.slice(0,80):"unknown"})):[];
+ if(!rows.length&&!unconfirmed)return;
+ if(unconfirmed)usage.unconfirmed++;
+ usage.last=rows;
+ for(const a of rows){const p=usage.providers[a.provider];p.attempts++;if(a.inputTokens!==null&&a.outputTokens!==null){p.reported++;p.input+=a.inputTokens;p.output+=a.outputTokens;}}
+ saveUsage();renderUsage();
+}
+const numberText=n=>n.toLocaleString(undefined,{maximumFractionDigits:1});
+function rateValue(v){if(v.trim()==="")return null;const n=Number(v);return Number.isFinite(n)&&n>=0?n:null}
+function estimateCredit(input,output){const r=usage.rates;return r.input!==null&&r.output!==null&&Number.isFinite(r.input)&&Number.isFinite(r.output)?(input*r.input+output*r.output)/1000:null}
+function renderUsage(){
+ const target=$("usageSummary"),detail=$("usageDetail");if(!target||!detail)return;
+ const p=usage.providers["1min.AI"],f=usage.providers.OpenAI,estimate=estimateCredit(p.input,p.output);
+ target.textContent="AI usage: "+(p.attempts+f.attempts)+" provider attempts · "+numberText(p.input+p.output+f.input+f.output)+" reported tokens"+(estimate!==null&&p.reported?" · ~"+numberText(estimate)+" 1min.AI credits (estimate)":"");
+ const lines=[...Object.entries(usage.providers).map(([name,v])=>name+": "+v.attempts+" attempts, "+numberText(v.input)+" input / "+numberText(v.output)+" output tokens"+(v.attempts-v.reported?", "+(v.attempts-v.reported)+" without complete usage":""))];
+ if(usage.last.length)lines.push("Last request: "+usage.last.map(a=>{let x=a.provider+" ("+a.outcome+"): ";if(a.inputTokens===null||a.outputTokens===null)return x+"usage unknown";const cost=a.provider==="1min.AI"?estimateCredit(a.inputTokens,a.outputTokens):null;return x+numberText(a.inputTokens)+" input / "+numberText(a.outputTokens)+" output"+(a.reasoningTokens!==null?" ("+numberText(a.reasoningTokens)+" reasoning included)":"")+(cost!==null?" · ~"+numberText(cost)+" credits (estimate)":"")}).join("; "));
+ if(usage.unconfirmed)lines.push(usage.unconfirmed+" request(s) had no confirmed provider response; charges may be missing.");
+ if(estimate!==null&&p.reported)lines.push("Estimated 1min.AI credits for reported usage: "+numberText(estimate)+".");
+ detail.textContent=lines.join("\n");
+ if($("usageInputRate")&&document.activeElement!==$("usageInputRate"))$("usageInputRate").value=usage.rates.input??"";
+ if($("usageOutputRate")&&document.activeElement!==$("usageOutputRate"))$("usageOutputRate").value=usage.rates.output??"";
+}
+function setupUsage(){
+ if(!$("usageSummary"))return;
+ $("usageSaveRates").onclick=()=>{usage=loadUsage()||usage;const input=rateValue($("usageInputRate").value),output=rateValue($("usageOutputRate").value);if(($("usageInputRate").value.trim()&&input===null)||($("usageOutputRate").value.trim()&&output===null)){alert("Enter nonnegative credit rates or leave blank.");return;}usage.rates={input,output};saveUsage();renderUsage()};
+ $("usageReset").onclick=()=>{if(!confirm("Reset this browser's tracked usage? This does not affect provider billing."))return;usage=loadUsage()||usage;const rates=usage.rates;usage=emptyUsage();usage.rates=rates;saveUsage();renderUsage()};
+ window.addEventListener("storage",e=>{if(e.key===USAGE_KEY){usage=loadUsage()||emptyUsage();renderUsage()}});
+ renderUsage();
+}
 function read(k){try{return JSON.parse(sessionStorage.getItem(k)||"null")}catch{return null}}
 function store(k,v){try{v==null?sessionStorage.removeItem(k):sessionStorage.setItem(k,JSON.stringify(v))}catch{}}
 let d=read(DRAFT);try{if(!d||!Array.isArray(d.shots)||!Object.hasOwn(c.sports,d.sport))d=c.fresh();else d=c.clean(d)}catch{d=c.fresh()}
@@ -236,13 +273,19 @@ $("generate").onclick=()=>task(async()=>{
  if(d.sport!=="Padel"||d.position!==103)throw Error("AI generation currently targets the tested padel position 103. Manual design is available for other sports.");
  const ctx=context(),rev=revision;
  message("Generating editable draft…");
- let r;try{r=await fetch(AI_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+ai.secret},body:JSON.stringify({description,context:ctx}),credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(145000)})}catch{throw Error("AI endpoint unreachable. Check setup, access token and CORS.")}
- if(!r.ok){const detail=await r.json().catch(()=>null);throw Error(detail?.error||("AI service returned HTTP "+r.status+". Check backend configuration."));}
- const output=await r.json();const next=c.aiDraft(output,ctx);
+ let r;try{r=await fetch(AI_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+ai.secret},body:JSON.stringify({description,context:ctx}),credentials:"omit",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(145000)})}catch{recordUsage([],true);throw Error("AI endpoint unreachable. Check setup, access token and CORS. Usage is unconfirmed.")}
+ const output=await r.json().catch(()=>null);
+ if(Array.isArray(output?.attempts)&&output.attempts.length)recordUsage(output.attempts);
+ else if(r.ok&&output?.generation?.provider==="1min.AI")recordUsage([{provider:"1min.AI",outcome:"success"}]);
+ else if(r.ok&&output?.generation?.provider==="OpenAI")recordUsage([{provider:"1min.AI",outcome:"unknown"},{provider:"OpenAI",outcome:"success"}]);
+ else if(r.ok||r.status===502||r.status===422)recordUsage([],true);
+ if(!r.ok)throw Error(output?.error||("AI service returned HTTP "+r.status+". Check backend configuration."));
+ if(!output)throw Error("AI service returned invalid JSON.");
+ const next=c.aiDraft(output,ctx);
  if(rev!==revision)throw Error("Your draft changed while AI was generating. No draft was overwritten.");
  if(!confirm("Replace the current draft with the generated draft? Undo is available."))return message("AI draft discarded. Existing drill unchanged.");
  setDraft(next);const provider=output.generation?.provider==="1min.AI"?"1min.AI":output.generation?.provider==="OpenAI"?"OpenAI (automatic fallback)":"AI";message("Draft generated by "+provider+". Read its notes, check every shot, and adjust before saving.","good");
 });
-render();
+render();setupUsage();
 if(pending)message("A prior save needs verification. Connect to its device and select Check previous save.","warn");
 })();
