@@ -31,8 +31,12 @@ try{
   return route.fulfill({status:400,headers:cors,json:{error:"Unexpected mock request"}});
  });
  await page.goto(base);
- await page.getByRole("button",{name:"Connect account",exact:true}).click();
- await page.getByPlaceholder("Pongbot access token").fill(token);
+ await page.evaluate(()=>{sessionStorage.setItem("aitoolbox.web.access.session.v1","old-shared-token");localStorage.setItem("aitoolbox.web.access.remember.v1","old-shared-token")});
+ await page.reload();
+ assert.equal(await page.evaluate(()=>sessionStorage.getItem("aitoolbox.web.access.session.v1")),null);
+ assert.equal(await page.evaluate(()=>localStorage.getItem("aitoolbox.web.access.remember.v1")),null);
+ await page.getByRole("button",{name:"Unlock AI Toolbox",exact:true}).click();
+ await page.getByPlaceholder("AI Toolbox access code").fill(token);
  await page.getByRole("button",{name:"Connect",exact:true}).click();
  await page.waitForFunction(()=>document.querySelector("#keyState")?.textContent.includes("Connected"));
  assert.equal(await page.evaluate(()=>localStorage.getItem(WEB_PERSIST_KEY)),null);
