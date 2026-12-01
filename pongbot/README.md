@@ -46,22 +46,30 @@ Open http://127.0.0.1:8765 in your phone's browser. Sign in there. The hosted an
 
 ## AI: describe a drill and populate the editor
 
-The protected generator is in ai/api/generate.mjs. It uses OpenAI's Responses API, a server-owned domain-specific instruction set, strict structured output, explicit numeric validation and a fixed padel context. The response contains name, summary, warnings and a sequence of seven raw shot parameters. The browser converts that into a drill and validates it again; the user reviews/edits it before exporting or saving.
+The protected generator in ai/api/generate.mjs uses a server-owned Pongbot instruction set, strict structured output and explicit numeric validation. It sends only the drill description and fixed supported sport/ball/position context. It does not receive Pongbot account information. The browser converts the returned draft into editable shots; nothing is saved to Pongbot automatically.
 
-The frontend must not contain an OpenAI API key. GitHub Actions secrets are available to workflows, not to static GitHub Pages JavaScript. Set the API key on the backend, e.g. Vercel environment variables. No secrets belong in commits, published HTML, or the deployed frontend.
+Provider selection is fixed in the server code:
 
-### Deploy the generator on Vercel
+- Primary: 1min.AI Chat Completions, gpt-6.2-sol, reasoning_effort low, max_completion_tokens 4096.
+- Fallback: direct OpenAI Responses, gpt-6-luna, reasoning effort medium, max_output_tokens 4096.
+- At most one request to each provider per generation. Fallback is automatic on quota exhaustion, rate limits, provider authentication/model availability/network/server failures or incomplete/invalid structured output. Explicit safety refusals and other rejected requests do not trigger fallback. A failed or timed-out primary request may still incur credits; there is no repeated retry.
+- The token cap is a maximum, including reasoning, not the number of tokens necessarily used. Compact repeated-shot sequences use repeatNum rather than duplicate entries. The editor identifies which provider returned the draft.
 
-Import to-shreds/Misc as a new Vercel project. Set Root Directory to pongbot/ai, Framework Preset to Other, Node.js 22, and leave the build command unset (no dependencies or build needed). Add these environment variables in the Vercel dashboard, scoped to production:
+### One-time configuration
 
-- OPENAI_API_KEY: your project API key. Mark sensitive; never send it in chat.
-- STUDIO_ACCESS_TOKEN: a long random secret (at least 32 characters; generate with python -c "import secrets; print(secrets.token_urlsafe(32))"). This is different from your OpenAI key and prevents an open paid endpoint.
-- OPENAI_MODEL: optional; defaults to gpt-5-mini, or choose a Responses/Structured Outputs compatible model available to your API project.
-- STUDIO_ORIGIN: optional; defaults to https://to-shreds.github.io. The exact loopback origin http://127.0.0.1:8765 is also supported.
+The generator is deployed to the Vercel project pongbot-drill-generator. The fixed endpoint is https://pongbot-drill-generator.vercel.app/api/generate, already built into app.js. Do not put API keys in the frontend or GitHub.
 
-Deploy the backend. The endpoint is https://YOUR-VERCEL-DOMAIN/api/generate (use the actual assigned domain). It refuses requests until both secrets are configured and rejects missing or wrong access tokens. Configure your OpenAI project budget and monitor usage; a shared access token allows whoever has it to generate paid requests. No distributed rate limit is implemented in this version, so do not publish or share that token.
+Open https://vercel.com/jonathanjablon-1717/pongbot-drill-generator/settings/environment-variables and add three sensitive Production variables:
 
-In the editor select AI settings, enter that endpoint and the separate STUDIO_ACCESS_TOKEN. Optional Remember keeps only that access token and URL in sessionStorage for this tab. Enter a drill description and click Generate draft. The generator sees only description and sport/ball/position context, not your Pongbot credentials or device serial. Review the generated draft; it never sends anything to Pongbot by itself.
+- ONEMIN_API_KEY: your 1min.AI API key.
+- OPENAI_API_KEY: your direct OpenAI API key.
+- STUDIO_ACCESS_TOKEN: a separate random secret at least 32 characters long (for example, generate with python -c "import secrets; print(secrets.token_urlsafe(32))").
+
+No model or reasoning settings are needed. STUDIO_ORIGIN is optional and defaults to the GitHub Pages origin; the local loopback origin is also permitted. All three required variables must be present. Redeploy after setting them because environment changes do not apply retroactively to a deployed function. A GET request to the generator endpoint is a no-cost configuration check, not an AI request; configured:true indicates the variables are present, not that either provider key is valid.
+
+In Drill Studio select AI settings and enter only the same STUDIO_ACCESS_TOKEN (not either API key). Optional Remember retains it in the tab's sessionStorage. Enter a drill description and select Generate draft. No backend URL, provider, model or reasoning entry is required.
+
+The paid endpoint requires the access token, rejects unexpected origins, and limits description length and model output size. There is no distributed rate limiter; keep the token private and monitor provider credit usage. The 1min.AI adapter may reserve credits based on maximum output and bills actual reported tokens, including reasoning; the user's plan-specific model credit rates have not been verified.
 
 ## Verification and remaining limitations
 
