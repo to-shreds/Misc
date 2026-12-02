@@ -1,6 +1,16 @@
-# PathShift v0.4.0
+# PathShift v0.5.0
 
-Optional AI setup fills a rename rule or capture-group sorting preset from your typed instruction. File names, contents, paths and scan results stay on the device. Review the proposal, then use the existing Preview and explicit Save confirmations.
+## Default screen: Simple Rename
+
+The default launch screen is intentionally just: **Search in** (choose a folder), **Find · regex**, **Replace with**, and **Ignore case** (enabled by default). Preview is separate and does not change any files. Save requires another confirmation.
+
+The regex is ALWAYS applied to each file's **full absolute path**, for example `/storage/emulated/0/IDMP/Pictures/Temp/a/photo.jpg`. There are no confusing filename-only/full-relative-path/replacement-mode settings. Normal Java regex replacement applies, so `\\.jpg# PathShift v0.5.0
+
+ → `.png` changes extensions, and `$1`, `$2`, etc. insert captured groups. You may match folder names and move files to another folder on the same storage volume. Folders needed at the destination are created only after Save. Empty original folders may remain. The tool operates on **files**, not empty directories.
+
+Preview shows complete original and destination paths, offers per-file selection and edits, warns about collisions and existing files, and cannot save with unresolved conflicts. It does not load file contents. Use the small **More** menu only when you want the previous Find, Presets, Advanced Rename, or optional AI interface; those existing capabilities have not been removed.
+
+Optional AI setup in the legacy More screen fills a rename rule or capture-group sorting preset from your typed instruction. File names, contents, paths and scan results stay on the device. Review the proposal, then use the existing Preview and explicit Save confirmations.
 
 
 Native, offline Android 11+ file finder and batch renamer. The app only scans file/folder names and metadata, never file contents. It has no network permission, analytics or third-party runtime dependencies. Android's user-granted All files access is required for selected locations.
