@@ -295,8 +295,16 @@ tap(by_text('Use this folder'))
 inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
 assert len(inputs)==2, 'Simple Rename must have exactly two text fields'
 tap(inputs[0]);adb('shell','input','text','SIMPLESMOKE')
+adb('shell','input','keyevent','4')
+# Opening the keyboard can change field coordinates. Re-read the hierarchy
+# before tapping the replacement field, then verify both exact values.
+inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+assert len(inputs)==2
 tap(inputs[1]);adb('shell','input','text','SimpleDestination')
 adb('shell','input','keyevent','4')
+inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+assert [n.attrib.get('text') for n in inputs]==['SIMPLESMOKE','SimpleDestination'], \
+    'Simple editor inputs incorrect: '+repr([n.attrib.get('text') for n in inputs])
 # Ignore case must be enabled by default; only one toggle is exposed.
 root=xml()
 switches=[n for n in nodes(root) if n.attrib.get('class')=='android.widget.Switch']
