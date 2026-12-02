@@ -51,3 +51,24 @@ test('Memory preserves explicit player order and the original keep-after-match r
  assert.deepEqual(result.players,players);
  assert.equal(result.turnRule,'miss');
 });
+
+test('Retro recommendations require consent and a bounded, unique title catalog',()=>{
+ const context=JSON.stringify({console:'Nintendo',entries:[{id:1,title:'Game A'},{id:2,title:'Game B'}]});
+ const body={task:'arcade-recommendations',instruction:'two player games',context,consent:true};
+ assert.equal(normalize(body).context,context);
+ assert.throws(()=>normalize({...body,consent:false}));
+ assert.throws(()=>normalize({...body,context:JSON.stringify({console:'Nintendo',entries:[{id:1,title:'A'},{id:1,title:'B'}]})}));
+ assert.throws(()=>normalize({...body,context:JSON.stringify({console:'Nintendo',entries:[{id:1,title:'A',key:'private-path'}]})}));
+ assert.ok(!validate('arcade-recommendations',{recommendations:[{id:1,reason:'A'},{id:1,reason:'B'}],summary:''}));
+});
+test('Retro recommendations fall back on invented IDs and return only catalog entries',async()=>{
+ const calls=[],env={AI_ACCESS_TOKEN:'fixture-token-01234567890123456789',OPENROUTER_API_KEY:'fixture',ONEMIN_API_KEY:'fixture'};
+ const body={task:'arcade-recommendations',instruction:'two players',context:JSON.stringify({console:'Nintendo',entries:[{id:1,title:'Game A'}]}),consent:true};
+ const fetcher=async(url,options)=>{calls.push({url,body:JSON.parse(options.body)});return{ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({recommendations:[{id:calls.length===1?9:1,reason:'A match'}],summary:'Pick'})}}],usage:{total_tokens:12}})}};
+ const handler=createHandler({env,fetcher});const res=mockRes();
+ await handler({method:'POST',headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},body},res);
+ assert.equal(res.statusCode,200);assert.equal(res.value.provider,'1min.AI');assert.equal(res.value.result.recommendations[0].id,1);
+ assert.equal(calls[0].body.model,'openrouter/free');assert.ok(calls[1].url.includes('1min.ai'));
+ const rejected=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},body:{...body,consent:false}},rejected);
+ assert.equal(rejected.statusCode,400);assert.equal(calls.length,2);
+});
