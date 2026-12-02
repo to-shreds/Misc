@@ -1,5 +1,31 @@
 # PathShift handoff
 
+## Latest release: 0.5.0 (December 1, 2026)
+
+The user's priority is simplicity. **The default app launch is now Simple Rename**, a single screen implemented by `SimpleRenameActivity.java`. It has only a search-folder picker, **Find · regex**, **Replace with**, and an **Ignore case** switch (ON by default), plus Preview and File access. No filename/full-relative-path switch, destination-template mode, subfolder toggle, or presets on the main screen. `SimpleRenameCore.java` always applies the Java regex to each eligible file's **complete absolute path**, including every folder segment. Java `$0`, `$1`, `$2`, etc. replacement references work normally; partial matches replace only matching text. Full path replacements may move files to a new folder on the same volume. This operates on **files** and may leave old empty folders.
+
+The new Preview shows full original and destination paths, selection checkboxes, individual destination edits, collision errors, optional duplicate numbering, and Save only when all selected paths pass validation. Files are never opened for content, copied, or modified before **Save changes** and the separate **Save now** confirmation. Existing `PresetCommit` handles stale-snapshot checks, same-volume staging, moves, and best-effort rollback. Multi-file saves are not truly atomic against power failures.
+
+To avoid losing completed functionality, the prior `MainActivity` is preserved under a small **More** menu (Find, Presets, Advanced Rename, and optional typed-instruction AI setup). It is no longer the launcher Activity. The AI feature is optional and not invoked by local Rename. Existing MainActivity source remains unchanged. The Android manifest retains Internet permission for the optional AI tool, though the new Simple Rename workflow is entirely local.
+
+Authoritative source: `to-shreds/Misc/PathShift`, release commit `dc340302f6a342fe58506bf3870c568e5aa0e264` (app code first committed at `2881dfddc7b708405d09cc3453e804fafb380af1`, with a later emulator text-entry test correction). Application `com.pathshift.app`, versionName `0.5.0`, versionCode `10`.
+
+### Verified tests and delivery
+
+- **169 JVM assertions passed**: 49 original Rename, 89 legacy Presets/templates, 31 new full-absolute-path regex tests. New tests cover case sensitivity, capture groups, extension changes, nested path moves, collision refusal, invalid output paths, same-volume restriction, and stale-preview rejection.
+- Public GitHub Actions run `46814736085` **PASSED** both build and Android 15 emulator. It exercised existing Find/Presets/Rename behavior and the new Simple Rename screen, verified case-insensitive ON by default and toggling OFF, checked Preview made no changes, then moved a file by matching and replacing a folder segment of its full absolute path only after Save. Screenshot evidence includes `15-simple-fullpath-preview.png` and `16-simple-saved.png`.
+- Private signing run `46815458926` **PASSED**, with APK v3 signature, certificate SHA-256 `63093b28d3c664e20eff48788dc3ad4e923064fe530073d66fb108d6450e30e0` matching v0.4.0 and earlier, allowing an in-place Android upgrade. Non-signature entries of the production-signed APK were byte-identical to the emulator-tested CI APK.
+- Signed APK SHA-256 `e1cd05dd41e06ce1635e463511fe59b61e822d92e5ab9725178749adfedd326e`, 86,517 bytes. Source ZIP SHA-256 `4117fa7e635abfa71d6d2cb0b721fbf3b20fb2ad16cfd66355df7a1917dd4966`, 75,402 bytes.
+- Verified in user's ChatGPT File Library: `/PathShift/PathShift-0.5.0.apk`, `/PathShift/PathShift-v0.5.0-source.zip`, and private signer backup `/PathShift/private-signing/PathShift-0.5.0-signing-PRIVATE.zip`. APK and source also archived at `to-shreds/ProjectStatus/projects/pathshift/artifacts/`. Never place signer/password in public GitHub.
+
+### Outstanding and next action
+
+The new home screen was emulator-tested but has not yet been verified on the user's physical phone. Android vendor storage permissions, removable SD cards, very large batches and crash/power-loss recovery require cautious testing with disposable files. Any future release must preserve the existing signing certificate and avoid replacing other completed functionality. Read this HANDOFF and `to-shreds/ProjectStatus/projects/pathshift/STATUS.md` first; investigate actual device behavior, apply narrow fixes, rerun JVM and emulator suites, upload signed artifacts to Library, and update ProjectStatus STATUS.md last.
+
+## Prior releases and retained functionality
+
+
+
 ## Purpose and controlling sources
 PathShift is a native, offline Android file-name finder, regex renamer, and guided batch organizer. The substantive source of truth is `to-shreds/Misc/PathShift`. Project readiness and artifact references live at `to-shreds/ProjectStatus/projects/pathshift/STATUS.md`.
 
