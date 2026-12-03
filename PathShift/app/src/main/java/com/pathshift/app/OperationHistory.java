@@ -34,7 +34,7 @@ public final class OperationHistory {
         public final Map<Path,String> created = new LinkedHashMap<>();
         public final List<String> notes = new ArrayList<>();
         public String status = "Interrupted";
-        boolean stageCreated;
+        boolean stageCreated,stageStarted;
         Batch(String id, long time, Path root, Path stage, Path log, String find,
               String replacement, boolean ignoreCase, boolean createFolders, String undoOf) {
             this.id=id; this.time=time; this.root=root; this.stage=stage; this.log=log;
@@ -127,7 +127,8 @@ public final class OperationHistory {
                     case "R": b.rows.add(new Row(Paths.get(dec(p[1])),Paths.get(dec(p[2])),
                             Boolean.parseBoolean(p[3]),Long.parseLong(p[4]),Long.parseLong(p[5]),dec(p[6])));break;
                     case "READY": ready=true;break;
-                    case "STAGE": b.stageCreated=true;break;
+                    case "STAGE_INTENT": b.stageStarted=true;break;
+                    case "STAGE": b.stageCreated=true;b.stageStarted=true;break;
                     case "P": {Row r=b.rows.get(Integer.parseInt(p[1]));r.pending=Integer.parseInt(p[2]);break;}
                     case "D": {Row r=b.rows.get(Integer.parseInt(p[1]));r.state=Integer.parseInt(p[2]);r.pending=-1;break;}
                     case "DIR": b.created.put(Paths.get(dec(p[1])),dec(p[2]));break;
@@ -156,11 +157,15 @@ public final class OperationHistory {
         for(Batch b:batches)if(b.status.equals("Completed")&&!b.undoOf.isEmpty())out.add(b.undoOf);
         return out;
     }
+    public void checkReady() throws IOException {
+        for(Batch b:list())if(b.status.equals("Interrupted"))
+            throw new IOException("A previous save was interrupted. Open History and review recovery first.");
+    }
     public void ensureReady() throws IOException {
         for(Batch b:list()) {
             if(b.status.equals("Interrupted"))
                 throw new IOException("A previous save was interrupted. Open History and review recovery first.");
-            if(b.stageCreated && exists(b.stage)) {
+            if(b.stageStarted && exists(b.stage)) {
                 // Finalized journals may have an empty stage left after a crash.
                 noLinks(b.stage);
                 try{Files.delete(b.stage);}
@@ -269,7 +274,7 @@ public final class OperationHistory {
             listener.message("Restoring "+b.rows.get(i).from);move(b,i,0);
         }
         cleanupDirs(b,b.created);
-        if(b.stageCreated&&exists(b.stage))Files.delete(b.stage);
+        if(b.stageStarted&&exists(b.stage)){noLinks(b.stage);Files.delete(b.stage);}
         // A crash between stage mkdir and its completion record can leave an empty
         // UUID folder. Preserve it if ownership was not durably recorded.
         append(b,"ABORT");b.status="Rolled back";
@@ -277,6 +282,7 @@ public final class OperationHistory {
     private Batch execute(Batch b,PresetCommit.Listener listener) throws IOException {
         try {
             preflight(b);
+            append(b,"STAGE_INTENT");b.stageStarted=true;
             Files.createDirectory(b.stage);
             append(b,"STAGE");b.stageCreated=true;
             for(int i=0;i<b.rows.size();i++)if(b.rows.get(i).selected) {
@@ -313,7 +319,7 @@ public final class OperationHistory {
         for(PresetCore.Proposal p:proposals) {
             Path source=root.resolve(p.entry.path).normalize();
             String identity="";
-            if(p.selected) {BasicFileAttributes a=attrs(source);identity=key(a);}
+            if(p.selected)identity=p.entry.fileKey;
             rows.add(new Row(source,p.target,p.selected,p.entry.size,p.entry.modified,identity));
         }
         Batch b=create(root,find,replacement,ci,mkdir,"",rows);
@@ -324,7 +330,7 @@ public final class OperationHistory {
             if(now.size()!=snapshot.size())throw new IOException("Files changed since Preview.");
             for(RenameCore.Entry e:snapshot) {
                 RenameCore.Entry n=map.get(e.path);
-                if(n==null||n.directory!=e.directory||(!e.directory&&(n.size!=e.size||n.modified!=e.modified)))
+                if(n==null||n.directory!=e.directory||(!e.directory&&(n.size!=e.size||n.modified!=e.modified||(!e.fileKey.isEmpty()&&!e.fileKey.equals(n.fileKey)))))
                     throw new IOException("Files changed since Preview: "+e.path);
             }
             if(!AbsolutePathCore.plan(root,now,proposals,mkdir).okay())

@@ -50,6 +50,7 @@ public final class AbsolutePathCore {
             if (c == ')') { collecting = false; depth--; continue; }
             if (c == '|' && depth == 0)
                 throw new IOException("Put alternatives inside parentheses after the common absolute folder path.");
+            if (collecting && "*+?{".indexOf(c)>=0 && prefix.length()>0 && prefix.charAt(prefix.length()-1)=='/') prefix.setLength(prefix.length()-1);
             if ("^$.*+?{}|".indexOf(c) >= 0) collecting = false;
             if (collecting) prefix.append(c);
         }
