@@ -315,7 +315,7 @@ by_text('Review changes')
 by_text('No file paths would change. Adjust the regex or replacement.')
 # A blocked Save remains interactive and explains the reason, without changing files.
 tap(by_text('Save changes'));by_text('Cannot save yet')
-by_text('No file paths would change. Adjust the regex or replacement.')
+by_text('No file paths would change. Adjust the regex or replacement and preview again.')
 assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
 tap(by_text('OK'))
 tap(by_text('Edit regex'))
