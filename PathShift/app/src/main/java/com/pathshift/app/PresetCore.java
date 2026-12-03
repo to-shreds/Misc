@@ -56,7 +56,7 @@ public final class PresetCore {
         public final List<String> issues = new ArrayList<>();
         public int totalErrors = 0;
         public boolean okay() { return totalErrors == 0 && !moves.isEmpty(); }
-        private void fail(String path, String issue) {
+        void fail(String path, String issue) {
             totalErrors++;
             if (issues.size() < 12) issues.add(path + ": " + issue);
             if (!itemErrors.containsKey(path)) itemErrors.put(path, issue);

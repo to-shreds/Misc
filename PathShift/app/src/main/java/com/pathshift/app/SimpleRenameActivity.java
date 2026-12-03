@@ -63,12 +63,15 @@ public final class SimpleRenameActivity extends Activity {
     private String regex="";
     private String replacement="";
     private boolean ignoreCase=true;
+    private boolean createFolders=true;
+    private int historyPage=0;
+    private OperationHistory history;
     private boolean previewing=false;
     private boolean busy=false;
     private long revision=0;
     private LinearLayout rootView;
     private EditText regexField,replaceField;
-    private Switch caseSwitch;
+    private Switch caseSwitch,folderSwitch;
     private TextView sourceStatus,summary,problems;
     private Button saveButton,numberButton;
     private ListView results;
@@ -89,11 +92,14 @@ public final class SimpleRenameActivity extends Activity {
         regex=getPreferences(MODE_PRIVATE).getString("find", "");
         replacement=getPreferences(MODE_PRIVATE).getString("replace", "");
         ignoreCase=getPreferences(MODE_PRIVATE).getBoolean("ignore_case",true);
+        createFolders=getPreferences(MODE_PRIVATE).getBoolean("create_folders",true);
+        history=new OperationHistory(getFilesDir().toPath().resolve("operation-history"));
         showEditor();
     }
     @Override public void onBackPressed() {
         if (busy) { toast("Finish the current operation before leaving.");return; }
-        if (previewing) {showEditor();return;}
+        if(historyPage>1){showHistory();return;}
+        if (previewing||historyPage==1) {showEditor();return;}
         super.onBackPressed();
     }
     @Override protected void onDestroy() {
@@ -103,7 +109,8 @@ public final class SimpleRenameActivity extends Activity {
     }
 
     private void showEditor() {
-        previewing=false;
+        previewing=false;historyPage=0;++revision;
+        snapshot=new ArrayList<>();proposals=new ArrayList<>();currentPlan=null;
         rootView=vertical();rootView.setBackgroundColor(BG);
         displayRoot(0,0,0,0);
         ScrollView scroller=new ScrollView(this);
@@ -114,52 +121,49 @@ public final class SimpleRenameActivity extends Activity {
         LinearLayout brand=horizontal();
         TextView logo=label("PATHSHIFT",14,ACCENT,true);logo.setLetterSpacing(.18f);
         brand.addView(logo,new LinearLayout.LayoutParams(0,-2,1));
+        Button historyButton=button("History",false);brand.addView(historyButton);
+        historyButton.setOnClickListener(v->{rememberInputs();showHistory();});
         Button more=button("More",false);brand.addView(more);
         more.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Other tools")
-            .setItems(new String[]{"Find, presets, and advanced tools"},(d,index)->{
-                rememberInputs();startActivity(new Intent(this,MainActivity.class));
+            .setItems(new String[]{"Legacy tools (not recorded in History)"},(d,index)->{
+                rememberInputs();
+                try{history.checkReady();startActivity(new Intent(this,MainActivity.class));}
+                catch(IOException e){error(e.getMessage());}
             })
             .setNegativeButton("Cancel",null).show());
         body.addView(brand);
         body.addView(label("Rename files",29,FG,true),spacing(dp(15),dp(4)));
         body.addView(label("Search and replace filenames or folder paths with a regular expression.",14,MUTED,false),spacing(0,dp(20)));
 
-        LinearLayout folderCard=card();body.addView(folderCard,spacing(0,dp(20)));
-        LinearLayout folderHeader=horizontal();
-        folderHeader.addView(label("SEARCH IN",12,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
-        Button browse=button("Browse",false);
-        folderHeader.addView(browse);folderCard.addView(folderHeader);
-        sourceStatus=label(sourceFolder.getAbsolutePath(),14,FG,false);
-        sourceStatus.setTextIsSelectable(true);
-        folderCard.addView(sourceStatus,spacing(dp(9),0));
-        folderCard.addView(label("Includes files in all subfolders.",12,MUTED,false),spacing(dp(8),0));
+        LinearLayout findHeader=horizontal();
+        findHeader.addView(label("FIND · REGEX",12,MUTED,true),new LinearLayout.LayoutParams(0,-2,1));
+        Button browse=button("Insert folder path",false);findHeader.addView(browse);body.addView(findHeader);
+        regexField=edit(regex,"/storage/emulated/0/Download/(.*)\\.jpg");
+        regexField.setSingleLine(false);regexField.setMinLines(2);regexField.setMaxLines(4);
+        body.addView(regexField,spacing(dp(7),dp(17)));
         browse.setOnClickListener(v->browseFolders(sourceFolder,selected->{
             sourceFolder=selected;
             getPreferences(MODE_PRIVATE).edit().putString("source",selected.getAbsolutePath()).apply();
-            sourceStatus.setText(selected.getAbsolutePath());
-            snapshot=new ArrayList<>();proposals=new ArrayList<>();currentPlan=null;
+            String prefix=AbsolutePathCore.folderPrefix(selected.toPath());
+            regexField.setText(prefix);regexField.setSelection(prefix.length());
         }));
-
-        body.addView(label("FIND · REGEX",12,MUTED,true));
-        regexField=edit(regex,"e.g. \\.jpg$");
-        body.addView(regexField,spacing(dp(7),dp(17)));
         body.addView(label("REPLACE WITH",12,MUTED,true));
-        replaceField=edit(replacement,"e.g. .jpeg");
+        replaceField=edit(replacement,"/storage/emulated/0/Download/$1.png");
+        replaceField.setSingleLine(false);replaceField.setMinLines(2);replaceField.setMaxLines(4);
         body.addView(replaceField,spacing(dp(7),dp(15)));
 
         LinearLayout switches=card();body.addView(switches,spacing(0,dp(18)));
         caseSwitch=new Switch(this);
-        caseSwitch.setText("Ignore case");caseSwitch.setTextColor(FG);caseSwitch.setTextSize(15);
-        caseSwitch.setChecked(ignoreCase);caseSwitch.setShowText(false);
-        caseSwitch.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        switches.addView(caseSwitch);
-
-        body.addView(label("Regex searches each file’s complete path, starting with /storage/… . "
-            + "You can match or replace folder names and filenames in one expression. "
-            + "Use $1, $2, etc. for capture groups.",13,MUTED,false));
-        body.addView(label("Example: Find \\.jpg$ and replace with .png to change JPG extensions. "
-            + "Nothing is changed until you review and Save.",12,MUTED,false),spacing(dp(12),0));
+        caseSwitch.setText("Case sensitive");caseSwitch.setTextColor(FG);caseSwitch.setTextSize(15);
+        caseSwitch.setChecked(!ignoreCase);caseSwitch.setShowText(false);
+        caseSwitch.setThumbTintList(ColorStateList.valueOf(ACCENT));switches.addView(caseSwitch);
+        folderSwitch=new Switch(this);
+        folderSwitch.setText("Create new folders if needed");folderSwitch.setTextColor(FG);
+        folderSwitch.setTextSize(15);folderSwitch.setChecked(createFolders);folderSwitch.setShowText(false);
+        folderSwitch.setThumbTintList(ColorStateList.valueOf(ACCENT));switches.addView(folderSwitch,spacing(dp(9),0));
+        body.addView(label("Find must match the complete absolute path. Replace with is the complete new path. Subfolders are searched automatically. Use $1, $2, etc. for capture groups.",13,MUTED,false));
+        body.addView(label("Preview first. Nothing changes until you confirm Save.",12,MUTED,false),spacing(dp(9),0));
 
         LinearLayout footer=horizontal();footer.setPadding(dp(20),dp(8),dp(20),dp(14));
         Button permission=button("File access",false);
@@ -175,20 +179,21 @@ public final class SimpleRenameActivity extends Activity {
     private void rememberInputs() {
         if (regexField!=null && !previewing) regex=regexField.getText().toString();
         if (replaceField!=null && !previewing) replacement=replaceField.getText().toString();
-        if (caseSwitch!=null && !previewing) ignoreCase=caseSwitch.isChecked();
+        if (caseSwitch!=null && !previewing) ignoreCase=!caseSwitch.isChecked();
+        if(folderSwitch!=null && !previewing)createFolders=folderSwitch.isChecked();
         getPreferences(MODE_PRIVATE).edit().putString("find",regex)
-            .putString("replace",replacement).putBoolean("ignore_case",ignoreCase).apply();
+            .putString("replace",replacement).putBoolean("ignore_case",ignoreCase)
+            .putBoolean("create_folders",createFolders).apply();
     }
 
     private void beginPreview() {
         if (busy)return;
         rememberInputs();
         if (!hasFileAccess()) {requestAccess();return;}
-        if (sourceFolder==null || !sourceFolder.isDirectory()) {error("Choose a folder to search.");return;}
         if (regex.isEmpty()) {regexField.setError("Enter a regular expression.");return;}
-        final Path root=sourceFolder.toPath().toAbsolutePath().normalize();
         final String find=regex,replace=replacement;
-        final boolean ci=ignoreCase;
+        final boolean ci=ignoreCase,mkdir=createFolders;
+        final List<Path> volumes=storagePaths();
         busy=true;cancelScan.set(false);
         final TextView progressLabel=label("Reading filenames…",15,FG,false);
         progressLabel.setPadding(dp(20),dp(20),dp(20),dp(20));
@@ -198,16 +203,18 @@ public final class SimpleRenameActivity extends Activity {
         dialog.setCanceledOnTouchOutside(false);dialog.show();
         worker.execute(()->{
             try {
+                history.checkReady();
+                Path root=AbsolutePathCore.searchRoot(find,ci,volumes);
                 BatchCommit.ensureNoUnfinishedBatch(root);
                 List<RenameCore.Entry> scanned=RenameCore.scan(root,cancelScan,
                     count->main.post(()->progressLabel.setText("Scanned "+count+" paths…")));
                 if(cancelScan.get())throw new IOException("Canceled.");
-                List<PresetCore.Proposal> found=SimpleRenameCore.preview(root,scanned,find,replace,ci);
-                PresetCore.Plan planned=SimpleRenameCore.plan(root,scanned,found);
+                List<PresetCore.Proposal> found=AbsolutePathCore.preview(root,scanned,find,replace,ci);
+                PresetCore.Plan planned=AbsolutePathCore.plan(root,scanned,found,mkdir);
                 if(cancelScan.get())throw new IOException("Canceled.");
                 main.post(()->{
                     busy=false;dialog.dismiss();
-                    snapshot=scanned;proposals=found;currentPlan=planned;
+                    sourceFolder=root.toFile();snapshot=scanned;proposals=found;currentPlan=planned;
                     showPreview();
                 });
             } catch(Exception ex) {
@@ -274,7 +281,7 @@ public final class SimpleRenameActivity extends Activity {
         problems.setTextColor(MUTED);problems.setText("Checking destinations…");
         worker.execute(()->{
             PresetCore.Plan next=null;String reason=null;
-            try { next=SimpleRenameCore.plan(root,snapshot,copy); }
+            try { next=AbsolutePathCore.plan(root,snapshot,copy,createFolders); }
             catch(Exception ex) { reason=ex.getMessage(); }
             final PresetCore.Plan finalPlan=next;
             final String fail=reason;
@@ -302,7 +309,7 @@ public final class SimpleRenameActivity extends Activity {
     }
     private void displayPlan() {
         if(currentPlan==null || summary==null)return;
-        summary.setText(snapshot.size()+" paths checked · "+proposals.size()+" proposed · "
+        summary.setText("Searched: "+sourceFolder.getAbsolutePath()+"\n"+snapshot.size()+" paths checked · "+proposals.size()+" proposed · "
             +currentPlan.moves.size()+" selected");
         if(currentPlan.totalErrors>0) {
             problems.setTextColor(DANGER);
@@ -380,9 +387,8 @@ public final class SimpleRenameActivity extends Activity {
         PresetCore.Plan toCommit=currentPlan;
         new AlertDialog.Builder(this).setTitle("Save "+toCommit.moves.size()+" file changes?")
             .setMessage("This will rename or move the selected files, creating destination "
-                +"folders only where required. No existing files will be overwritten.\n\n"
-                +"This is the first step that changes storage. A batch cannot be "
-                +"guaranteed atomic if Android shuts down while saving.")
+                +"folders only where required if enabled. No existing files will be overwritten.\n\n"
+                +"Every change is recorded in History, including interrupted saves. Do not close the app during a save.")
             .setNegativeButton("Keep reviewing",null)
             .setPositiveButton("Save now",(d,w)->performSave(toCommit)).show();
     }
@@ -398,20 +404,198 @@ public final class SimpleRenameActivity extends Activity {
         final List<RenameCore.Entry> original=snapshot;
         worker.execute(()->{
             try {
-                PresetCommit.Result result=PresetCommit.commit(root,original,toCommit,
+                OperationHistory.Batch result=history.save(root,original,proposals,regex,replacement,ignoreCase,createFolders,
                     update->main.post(()->message.setText(update)));
                 main.post(()->{
                     busy=false;progress.dismiss();snapshot=new ArrayList<>();
                     proposals=new ArrayList<>();currentPlan=null;
                     showEditor();
                     new AlertDialog.Builder(this).setTitle("Saved")
-                        .setMessage(result.changed+" files renamed or moved.")
+                        .setMessage(result.selectedCount()+" files renamed or moved. Recorded in History.")
                         .setPositiveButton("Done",null).show();
                 });
             }catch(Exception ex){main.post(()->{
                 busy=false;progress.dismiss();saveButton.setEnabled(false);
                 error("Unable to save: "+ex.getMessage()+"\n\nReview your files before trying again.");
             });}
+        });
+    }
+
+
+    private List<Path> storagePaths() {
+        List<Path> volumes=new ArrayList<>();
+        volumes.add(Environment.getExternalStorageDirectory().toPath().toAbsolutePath().normalize());
+        File[] files=getExternalFilesDirs(null);
+        if(files!=null)for(File f:files)if(f!=null){
+            String path=f.getAbsolutePath();int at=path.indexOf("/Android/");
+            if(at>0){Path volume=Paths.get(path.substring(0,at));
+                if(java.nio.file.Files.isDirectory(volume)&&!volumes.contains(volume))volumes.add(volume);}
+        }
+        return volumes;
+    }
+    private String date(long time){
+        return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+            java.text.DateFormat.SHORT).format(new java.util.Date(time));
+    }
+    private void historyFrame(String heading,int page) {
+        previewing=false;historyPage=page;++revision;
+        rootView=vertical();rootView.setBackgroundColor(BG);displayRoot(dp(14),dp(8),dp(14),dp(12));
+        LinearLayout bar=horizontal();Button back=button("Back",false);
+        back.setOnClickListener(v->{if(busy)return;if(page==1)showEditor();else showHistory();});
+        bar.addView(back);bar.addView(label(heading,22,FG,true),new LinearLayout.LayoutParams(0,-2,1));
+        rootView.addView(bar,spacing(0,dp(10)));
+    }
+    private ListView textRows(List<String> entries,Consumer<Integer> tap) {
+        ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(7));
+        list.setFastScrollEnabled(true);
+        list.setAdapter(new BaseAdapter(){
+            public int getCount(){return entries.size();}
+            public Object getItem(int i){return entries.get(i);}
+            public long getItemId(int i){return i;}
+            public View getView(int i,View old,ViewGroup parent){
+                TextView text=label(entries.get(i),14,FG,false);
+                text.setPadding(dp(12),dp(12),dp(12),dp(12));
+                text.setBackground(round(PANEL,BORDER,dp(10)));return text;
+            }
+        });
+        if(tap!=null)list.setOnItemClickListener((p,v,i,id)->tap.accept(i));
+        rootView.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        return list;
+    }
+    private void showHistory(){
+        if(busy)return;
+        historyFrame("Operation History",1);
+        rootView.addView(label("Loading saved operations…",14,MUTED,false));
+        busy=true;
+        worker.execute(()->{
+            try{
+                List<OperationHistory.Batch> all=history.list();
+                main.post(()->{busy=false;renderHistory(all);});
+            }catch(Exception e){main.post(()->{busy=false;error("Cannot read History: "+e.getMessage());});}
+        });
+    }
+    private String status(OperationHistory.Batch b,java.util.Set<String> undone){
+        if(undone.contains(b.id))return "Undone";
+        if(b.status.equals("Completed"))return b.undoOf.isEmpty()?"Saved":"Undo completed";
+        return b.status.equals("Interrupted")?"Interrupted • recovery needed":"Failed • restored";
+    }
+    private void renderHistory(List<OperationHistory.Batch> all){
+        historyFrame("Operation History",1);
+        java.util.Set<String> undone=OperationHistory.undone(all);
+        List<String> labels=new ArrayList<>();
+        for(OperationHistory.Batch b:all)labels.add(date(b.time)+"\n"+status(b,undone)
+            +"  ·  "+b.selectedCount()+" selected  ·  "+b.skippedCount()+" skipped"
+            +"\n"+(b.undoOf.isEmpty()?b.find:"Reversal of an earlier operation"));
+        if(all.isEmpty())rootView.addView(label("No recorded operations yet. New saves from this screen will appear here. Earlier app versions and legacy tools are not recorded.",14,MUTED,false));
+        else rootView.addView(label("Tap any operation to see its paths, reuse its expressions, or undo it. Undo runs newest first.",13,MUTED,false),spacing(0,dp(8)));
+        textRows(labels,i->showHistoryDetail(all,all.get(i)));
+        Button export=button("Export history (JSON)",false);export.setOnClickListener(v->{
+            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TITLE,"PathShift-history.json");
+            startActivityForResult(intent,810);
+        });rootView.addView(export);
+    }
+    private void showHistoryDetail(List<OperationHistory.Batch> all,OperationHistory.Batch b){
+        historyFrame("Operation details",2);
+        java.util.Set<String> undone=OperationHistory.undone(all);
+        rootView.addView(label(date(b.time)+"  ·  "+status(b,undone),15,ACCENT,true));
+        rootView.addView(label(b.selectedCount()+" selected · "+b.skippedCount()+" skipped\nFind: "+b.find
+            +"\nReplace: "+b.replacement,13,MUTED,false),spacing(dp(6),dp(8)));
+        List<String> rows=new ArrayList<>();
+        for(OperationHistory.Row r:b.rows)rows.add((!r.selected?"Skipped":b.status.equals("Completed")?"Changed":
+            r.pending>=0?"Location uncertain":r.state==1?"Staged":r.state==2?"Moved":"Original")
+            +"\n"+r.from+"\n→  "+r.to);
+        for(Path p:b.created.keySet())rows.add("Created folder\n"+p);
+        for(String n:b.notes)rows.add("Log\n"+n);
+        if(b.status.equals("Interrupted"))rows.add("Recovery staging folder\n"+b.stage);
+        textRows(rows,null);
+        if(b.status.equals("Interrupted")){
+            Button recovery=button("Preview recovery",true);rootView.addView(recovery);
+            recovery.setOnClickListener(v->showRecoveryPreview(b));
+        }else if(b.status.equals("Completed")&&b.undoOf.isEmpty()&&!undone.contains(b.id)){
+            Button undo=button("Preview undo through this operation",true);rootView.addView(undo);
+            undo.setOnClickListener(v->previewUndo(b.id));
+        }
+        if(b.undoOf.isEmpty()){
+            Button reuse=button("Use expressions again",false);rootView.addView(reuse);
+            reuse.setOnClickListener(v->{regex=b.find;replacement=b.replacement;ignoreCase=b.ignoreCase;
+                createFolders=b.createFolders;showEditor();rememberInputs();});
+        }
+    }
+    private void previewUndo(String id){
+        if(busy)return;busy=true;
+        worker.execute(()->{
+            try{
+                List<OperationHistory.Batch> todo=history.undoThrough(id);
+                String problem=null;
+                try{history.validateUndoSequence(todo);}catch(IOException e){problem=e.getMessage();}
+                final String blocker=problem;
+                main.post(()->{busy=false;showUndoPreview(todo,blocker);});
+            }catch(Exception e){main.post(()->{busy=false;error(e.getMessage());});}
+        });
+    }
+    private void showUndoPreview(List<OperationHistory.Batch> todo,String blocker){
+        historyFrame("Review undo",3);
+        rootView.addView(label(todo.size()+" operation(s), newest first. Paths are checked in advance and again before each reversal. If anything changes, the remaining operations stop. No existing file will be overwritten.",13,MUTED,false),spacing(0,dp(7)));
+        if(blocker!=null)rootView.addView(label("Cannot undo: "+blocker,14,DANGER,true),spacing(0,dp(7)));
+        List<String> rows=new ArrayList<>(),ids=new ArrayList<>();
+        for(OperationHistory.Batch b:todo){
+            ids.add(b.id);
+            rows.add("Reverse operation from "+date(b.time));
+            for(OperationHistory.Row r:b.rows)if(r.selected)rows.add(r.to+"\n→  "+r.from);
+            for(Path p:b.created.keySet())rows.add("Remove if still empty and unchanged\n"+p);
+        }
+        textRows(rows,null);
+        Button undo=button("Undo changes",true);undo.setEnabled(blocker==null);rootView.addView(undo);
+        undo.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Undo these operations?")
+            .setMessage("Reverse the displayed operations, newest first. No overwrite is allowed. Each reversal is itself recorded.")
+            .setNegativeButton("Keep reviewing",null).setPositiveButton("Undo now",(d,w)->{
+                runHistoryAction("Undoing",listener->history.undo(ids,listener)+" file moves reversed.");
+            }).show());
+    }
+    private void showRecoveryPreview(OperationHistory.Batch b){
+        historyFrame("Review recovery",3);
+        rootView.addView(label("Recovery attempts to restore the original paths of this interrupted operation. Ambiguous or changed files block recovery instead of being overwritten.",13,MUTED,false));
+        List<String> rows=new ArrayList<>();
+        for(int i=0;i<b.rows.size();i++){
+            OperationHistory.Row r=b.rows.get(i);
+            if(!r.selected)continue;
+            rows.add((r.pending>=0?"Verify interrupted move:\n"+b.location(i,r.state)+" OR "+b.location(i,r.pending)
+                :b.location(i,r.state).toString())+"\n→  "+r.from);
+        }
+        textRows(rows,null);
+        Button restore=button("Restore originals",true);rootView.addView(restore);
+        restore.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Recover interrupted operation?")
+            .setMessage("Restore files without overwriting existing files.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Recover now",(d,w)->{
+                runHistoryAction("Recovering",listener->{history.recover(b.id,listener);return "Original paths restored.";});
+            }).show());
+    }
+    private interface HistoryWork {String run(PresetCommit.Listener listener)throws IOException;}
+    private void runHistoryAction(String title,HistoryWork action){
+        if(busy)return;if(!hasFileAccess()){requestAccess();return;}
+        busy=true;TextView msg=label("Verifying paths…",14,FG,false);msg.setPadding(dp(20),dp(20),dp(20),dp(20));
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle(title).setView(msg).setCancelable(false).create();
+        progress.show();
+        worker.execute(()->{
+            try{
+                String result=action.run(update->main.post(()->msg.setText(update)));
+                main.post(()->{busy=false;progress.dismiss();showHistory();new AlertDialog.Builder(this)
+                    .setTitle("Done").setMessage(result).setPositiveButton("OK",null).show();});
+            }catch(Exception e){main.post(()->{busy=false;progress.dismiss();showHistory();error(e.getMessage());});}
+        });
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=810||result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();busy=true;
+        worker.execute(()->{
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"w")){
+                if(out==null)throw new IOException("Could not open export file.");
+                history.export(out);
+                main.post(()->{busy=false;toast("History exported.");});
+            }catch(Exception e){main.post(()->{busy=false;error("Export failed: "+e.getMessage());});}
         });
     }
 

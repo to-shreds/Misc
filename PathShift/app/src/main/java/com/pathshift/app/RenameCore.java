@@ -33,9 +33,13 @@ public final class RenameCore {
         public final boolean directory;
         public final long size;
         public final long modified;
+        public final String fileKey;
         public Entry(String path, boolean directory, long size, long modified) {
+            this(path,directory,size,modified,"");
+        }
+        public Entry(String path, boolean directory, long size, long modified,String fileKey) {
             this.path = path; this.directory = directory;
-            this.size = size; this.modified = modified;
+            this.size = size; this.modified = modified;this.fileKey=fileKey;
         }
     }
 
@@ -113,7 +117,7 @@ public final class RenameCore {
                 if (entries.size() >= MAX_ENTRIES)
                     throw new IOException("More than " + MAX_ENTRIES + " items. Choose a smaller folder.");
                 String path = root.relativize(file).toString().replace(File.separatorChar, '/');
-                entries.add(new Entry(path, attrs.isDirectory(), attrs.size(), attrs.lastModifiedTime().toMillis()));
+                entries.add(new Entry(path, attrs.isDirectory(), attrs.size(), attrs.lastModifiedTime().toMillis(), attrs.fileKey()==null?"":attrs.fileKey().toString()));
                 if (progress != null && entries.size() % 300 == 0) progress.onItem(entries.size());
             }
         });
