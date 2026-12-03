@@ -51,6 +51,10 @@ public final class OperationHistoryTest {
             check(proposals.size()==2,"full path capture groups");
             check(AbsolutePathCore.preview(root,entries,find,replacement,false).size()==1,"case-sensitive extension");
             check(AbsolutePathCore.preview(root,entries,"jpg","x",true).isEmpty(),"partial regex does not match");
+            List<PresetCore.Proposal> exact=AbsolutePathCore.preview(root,entries,
+                AbsolutePathCore.folderPrefix(source)+"(IMG|IMG__Boston__001\\.JPG)",root+"/exact.jpg",true);
+            check(exact.size()==1&&exact.get(0).target.equals(root.resolve("exact.jpg")),
+                "replacement expands the full match, not a shorter alternative");
             check(!AbsolutePathCore.plan(root,entries,proposals,false).okay(),"folder creation off blocks missing destinations");
             check(AbsolutePathCore.plan(root,entries,proposals,true).okay(),"folder creation on permits plan");
             check(!Files.exists(root.resolve("Boston"))&&Files.exists(first),"preview read-only");
@@ -106,7 +110,8 @@ public final class OperationHistoryTest {
             Path c=root.resolve("c.txt");Files.write(c,new byte[]{11});
             List<RenameCore.Entry> current=scan(root);
             List<PresetCore.Proposal> planned=AbsolutePathCore.preview(root,current,AbsolutePathCore.folderPrefix(root)+"([ac])\\.txt",root+"/moved/$1.txt",true);
-            fails(()->reopened.save(root,current,planned,"recovery test","",true,true,m->{
+            final List<RenameCore.Entry> failureSnapshot=current;
+            fails(()->reopened.save(root,failureSnapshot,planned,"recovery test","",true,true,m->{
                 if(m.startsWith("Moving to"))throw new RuntimeException("simulated failure");
             }),"failed placement causes recovery");
             check(Files.exists(a)&&Files.exists(c)&&!Files.exists(root.resolve("moved")),"failed placement restores originals");

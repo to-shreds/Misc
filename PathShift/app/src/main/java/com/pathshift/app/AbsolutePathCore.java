@@ -111,7 +111,14 @@ public final class AbsolutePathCore {
             Matcher m = p.matcher(source.toString());
             if (!m.matches()) continue;
             final Path dest;
-            try { dest = Paths.get(m.replaceFirst(absolute(replacement))); }
+            try {
+                // Expand the exact match established by matches(); replaceFirst
+                // would reset the matcher and might select a shorter alternative.
+                StringBuffer expanded=new StringBuffer();
+                m.appendReplacement(expanded,absolute(replacement));
+                m.appendTail(expanded);
+                dest=Paths.get(expanded.toString());
+            }
             catch (IllegalArgumentException | IndexOutOfBoundsException bad) {
                 throw new IOException("Invalid replacement for " + source + ": " + bad.getMessage(), bad);
             }

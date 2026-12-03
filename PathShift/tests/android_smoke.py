@@ -336,8 +336,11 @@ capture('16-simple-saved.png')
 adb('shell','am','force-stop','com.pathshift.app')
 adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
 tap(by_text('History'));by_text('Operation History')
-entry=[n for n in nodes(xml()) if n.attrib.get('text','').startswith('Dec') and 'Saved' in n.attrib.get('text','')]
-if not entry: entry=[n for n in nodes(xml()) if 'Saved  ·  1 selected' in n.attrib.get('text','')]
+entry=[]
+for attempt in range(15):
+    entry=[n for n in nodes(xml()) if 'Saved  ·  1 selected' in n.attrib.get('text','')]
+    if entry: break
+    time.sleep(1)
 assert entry, 'History entry missing'
 tap(entry[0]);by_text('Operation details')
 tap(by_text('Preview undo through this operation'));by_text('Review undo')
