@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.0.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.1.apk'))
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 # The emulator may ignore the package-scoped appop when Android's shared-storage
 # service has not finished booting. Grant the UID-scoped op and restart the app.
@@ -313,6 +313,11 @@ assert switches[0].attrib.get('checked')=='false' and switches[1].attrib.get('ch
 tap(switches[0]);tap(by_text('Preview changes'))
 by_text('Review changes')
 by_text('No file paths would change. Adjust the regex or replacement.')
+# A blocked Save remains interactive and explains the reason, without changing files.
+tap(by_text('Save changes'));by_text('Cannot save yet')
+by_text('No file paths would change. Adjust the regex or replacement.')
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
+tap(by_text('OK'))
 tap(by_text('Edit regex'))
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
 tap(switches[0])
@@ -320,6 +325,10 @@ switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Swit
 tap(switches[1]);tap(by_text('Preview changes'))
 by_text('Review changes')
 assert any('Destination folder does not exist' in n.attrib.get('text','') for n in nodes(xml()))
+tap(by_text('Save changes'));by_text('Cannot save yet')
+assert any('Destination folder does not exist' in n.attrib.get('text','') for n in nodes(xml()))
+capture('15a-blocked-save-feedback.png')
+tap(by_text('OK'))
 assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
 tap(by_text('Edit regex'))
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
@@ -328,6 +337,24 @@ by_text('Review changes');by_text('Destinations are available. Nothing has been 
 assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
 assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
 capture('15-simple-fullpath-preview.png')
+# Selection changes revalidate the plan, and an empty selection is explained.
+tap(by_text('Select none'));by_text('Select at least one change to save.')
+tap(by_text('Save changes'));by_text('Cannot save yet');by_text('Select at least one change to save.')
+tap(by_text('OK'))
+tap(by_text('Select all'));by_text('Destinations are available. Nothing has been changed yet.')
+# Cancelling the confirmation must keep the preview and leave storage unchanged.
+tap(by_text('Save changes'));by_text('Save 1 file changes?');tap(by_text('Keep reviewing'))
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
+# A stale preview produces a visible failure, and the next Save explains how to retry.
+extra=OUTPUT/'extra_after_preview.txt';extra.write_text('changed snapshot')
+push_fixture(extra,'/sdcard/Download/PathShiftSmoke/SimpleSmoke/extra_after_preview.txt')
+tap(by_text('Save changes'));tap(by_text('Save now'));by_text('Unable to save')
+tap(by_text('OK'))
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
+assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
+adb('shell','rm','/sdcard/Download/PathShiftSmoke/SimpleSmoke/extra_after_preview.txt')
+tap(by_text('Save changes'));by_text('Cannot save yet');tap(by_text('Preview again'))
+by_text('Review changes');by_text('Destinations are available. Nothing has been changed yet.')
 tap(by_text('Save changes'));tap(by_text('Save now'));by_text('Saved')
 assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination')
 tap(by_text('Done'))
@@ -350,4 +377,4 @@ tap(by_text('Undo changes'));tap(by_text('Undo now'));by_text('Done')
 assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke'), 'Undo did not restore original'
 assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False), 'Undo did not clean empty created folder'
 capture('18-history-undo-saved.png')
-print('PASS: full-path editor, both default switches, read-only preview, persisted history and undo')
+print('PASS: full-path editor, both default switches, blocked-save feedback, deselection, stale-preview retry, read-only preview, persisted history and undo')
