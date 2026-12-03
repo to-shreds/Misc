@@ -1,19 +1,22 @@
-# PathShift v0.5.0
+# PathShift v0.6.0
 
-## Default screen: Simple Rename
+## Default screen: full-path regex
 
-The default launch screen is intentionally just: **Search in** (choose a folder), **Find · regex**, **Replace with**, and **Ignore case** (enabled by default). Preview is separate and does not change any files. Save requires another confirmation.
+Enter Find and Replace with as complete absolute paths. The regex must match the entire original file path, and the replacement produces the entire new path. The app automatically searches the literal leading directory and its subfolders. Insert folder path is optional. Case sensitive defaults off; Create new folders if needed defaults on. No filename/relative-path mode or separate source/destination setting.
 
-The regex is ALWAYS applied to each file's **full absolute path**, for example `/storage/emulated/0/IDMP/Pictures/Temp/a/photo.jpg`. There are no confusing filename-only/full-relative-path/replacement-mode settings. Normal Java regex replacement applies, so `\\.jpg# PathShift v0.5.0
+Example: Find `/storage/emulated/0/Download/photos/([^/]*__([^/]+)__[^/]*\\.jpg)` and replace with `/storage/emulated/0/Download/photos/$2/$1` to keep each matching filename and move it into a folder named by its second capture group. Use `(?:[^/]+/)*` before the filename capture if the matching files can be in nested folders. Use actual directory spelling (e.g. Download vs Downloads). A leading slash is added to paths starting with storage/. A literal directory prefix is required; group alternatives after the common path.
 
- → `.png` changes extensions, and `$1`, `$2`, etc. insert captured groups. You may match folder names and move files to another folder on the same storage volume. Folders needed at the destination are created only after Save. Empty original folders may remain. The tool operates on **files**, not empty directories.
+Preview retains editable old/new full paths, selection, duplicate numbering, collision and invalid-path warnings, and the separate Save now confirmation. There are no changes to shared storage before confirmation. Same-volume file moves only; existing destinations are protected.
 
-Preview shows complete original and destination paths, offers per-file selection and edits, warns about collisions and existing files, and cannot save with unresolved conflicts. It does not load file contents. Use the small **More** menu only when you want the previous Find, Presets, Advanced Rename, or optional AI interface; those existing capabilities have not been removed.
+## Operation History
 
-Optional AI setup in the legacy More screen fills a rename rule or capture-group sorting preset from your typed instruction. File names, contents, paths and scan results stay on the device. Review the proposal, then use the existing Preview and explicit Save confirmations.
+History records every confirmed operation in the simple editor, including the expressions, selection, original and destination paths, metadata, newly created directories, failed or skipped changes, recovery, and undo records. Tap an entry to inspect it, reuse its expressions, or preview undo through that entry. Undo proceeds newest first and preflights the entire sequence before executing; each reversal is checked again. Empty folders created by the original batch are removed where safe. Interrupted batches have a recovery preview and confirmation. Export history as JSON.
 
+History persists in app-private storage across ordinary app restarts/upgrades, with no programmed retention cap. It cannot recreate files deleted or externally altered, and it is not a file backup. Clearing app data/uninstalling removes the local history. Older app versions and legacy tools under More are not recorded by this new journal. JSON is an export, not an import. Power loss or changes by other apps may require manual recovery; do not remove nonempty staging directories.
 
-Native, offline Android 11+ file finder and batch renamer. The app only scans file/folder names and metadata, never file contents. It has no network permission, analytics or third-party runtime dependencies. Android's user-granted All files access is required for selected locations.
+## Retained legacy tools
+
+Native, offline Android 11+ file finder and batch renamer. The app only scans file/folder names and metadata, never file contents. It has no analytics or third-party runtime dependencies. Only the optional legacy AI feature uses network access; local operations do not transmit file information. Android's user-granted All files access is required for selected locations.
 
 ## Screens
 
