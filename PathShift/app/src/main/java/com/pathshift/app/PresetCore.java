@@ -43,6 +43,8 @@ public final class PresetCore {
         public final Path originalTarget;
         public Path target;
         public boolean selected = true;
+        // Main editor: preserve an explicit skip reason in the approved copy.
+        public String skipReason;
         public Proposal(RenameCore.Entry entry, Path target) {
             this.entry = entry;
             this.originalTarget = target;
