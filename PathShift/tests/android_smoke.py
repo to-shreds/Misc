@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.5.0.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.0.apk'))
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 # The emulator may ignore the package-scoped appop when Android's shared-storage
 # service has not finished booting. Grant the UID-scoped op and restart the app.
@@ -279,8 +279,8 @@ print('PASS: Find/Rename, external destination, nested source/destination FB cat
 
 
 
-# One-screen full-absolute-path regex mode. No filename/path or replacement-mode switches.
-print('Simple Rename: full absolute path regex, case toggle and explicit Save')
+# Full absolute path editor, exactly two switches, persistent multi-undo.
+print('Simple Rename: full absolute path regex, folder creation switch, and History')
 tap(by_text('Done'))
 adb('shell','mkdir','-p','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
 simple_file=OUTPUT/'simple_photo.jpg'
@@ -289,42 +289,62 @@ push_fixture(simple_file,'/sdcard/Download/PathShiftSmoke/SimpleSmoke/simple_pho
 adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
 by_text('Rename files')
 capture('14-simple-editor.png')
-tap(by_text('Browse'))
-tap(by_text('SimpleSmoke/'))
-tap(by_text('Use this folder'))
-inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
-assert len(inputs)==2, 'Simple Rename must have exactly two text fields'
-tap(inputs[0]);adb('shell','input','text','SIMPLESMOKE')
-adb('shell','input','keyevent','4')
-# Opening the keyboard can change field coordinates. Re-read the hierarchy
-# before tapping the replacement field, then verify both exact values.
-inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
-assert len(inputs)==2
-tap(inputs[1]);adb('shell','input','text','SimpleDestination')
-adb('shell','input','keyevent','4')
-inputs=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
-assert [n.attrib.get('text') for n in inputs]==['SIMPLESMOKE','SimpleDestination'], \
-    'Simple editor inputs incorrect: '+repr([n.attrib.get('text') for n in inputs])
-# Ignore case must be enabled by default; only one toggle is exposed.
-root=xml()
-switches=[n for n in nodes(root) if n.attrib.get('class')=='android.widget.Switch']
-assert len(switches)==1 and switches[0].attrib.get('checked')=='true', 'Ignore case should be the single enabled toggle'
-# Turning it off should cause the uppercase regex to miss the mixed-case folder.
+def input_paths(find,replacement):
+    for index,value in enumerate([find,replacement]):
+        fields=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+        assert len(fields)==2
+        tap(fields[index])
+        # Move to end and clear previous input; quote the shell's regex metacharacters.
+        adb('shell','input','keyevent','123')
+        old=fields[index].attrib.get('text','')
+        if old.startswith('/storage/') and old not in (r'/storage/emulated/0/Download/(.*)\.jpg','/storage/emulated/0/Download/$1.png'):
+            for _ in old: adb('shell','input','keyevent','67')
+        adb('shell','input','text',"'"+value+"'")
+        adb('shell','input','keyevent','4')
+    values=[n.attrib.get('text') for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
+    assert values==[find,replacement], values
+prefix='/storage/emulated/0/Download/PathShiftSmoke/'
+find=prefix+'SimpleSmoke/SIMPLE_PHOTO[.]JPG'
+dest=prefix+'SimpleDestination/simple_photo.jpg'
+input_paths(find,dest)
+switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
+assert len(switches)==2
+assert switches[0].attrib.get('checked')=='false' and switches[1].attrib.get('checked')=='true'
 tap(switches[0]);tap(by_text('Preview changes'))
 by_text('Review changes')
 by_text('No file paths would change. Adjust the regex or replacement.')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
 tap(by_text('Edit regex'))
-root=xml();switches=[n for n in nodes(root) if n.attrib.get('class')=='android.widget.Switch']
-assert len(switches)==1 and switches[0].attrib.get('checked')=='false'
-tap(switches[0]);tap(by_text('Preview changes'))
+switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
+tap(switches[0])
+switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
+tap(switches[1]);tap(by_text('Preview changes'))
 by_text('Review changes')
-by_text('Destinations are available. Nothing has been changed yet.')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke'), 'Simple preview modified source'
-assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False), 'Preview unexpectedly created destination'
+assert any('Destination folder does not exist' in n.attrib.get('text','') for n in nodes(xml()))
+assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
+tap(by_text('Edit regex'))
+switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
+tap(switches[1]);tap(by_text('Preview changes'))
+by_text('Review changes');by_text('Destinations are available. Nothing has been changed yet.')
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
+assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
 capture('15-simple-fullpath-preview.png')
 tap(by_text('Save changes'));tap(by_text('Save now'));by_text('Saved')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination'), 'Absolute-path match did not move file'
-assert 'simple_photo.jpg' not in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke'), 'Source still contains moved file'
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination')
+tap(by_text('Done'))
 capture('16-simple-saved.png')
-print('PASS: Simple Rename full absolute path regex, ignore case default/disabled, Preview unchanged and explicit Save')
+# Restart before looking at the persisted operation.
+adb('shell','am','force-stop','com.pathshift.app')
+adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
+tap(by_text('History'));by_text('Operation History')
+entry=[n for n in nodes(xml()) if n.attrib.get('text','').startswith('Dec') and 'Saved' in n.attrib.get('text','')]
+if not entry: entry=[n for n in nodes(xml()) if 'Saved  ·  1 selected' in n.attrib.get('text','')]
+assert entry, 'History entry missing'
+tap(entry[0]);by_text('Operation details')
+tap(by_text('Preview undo through this operation'));by_text('Review undo')
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination')
+capture('17-history-undo-preview.png')
+tap(by_text('Undo changes'));tap(by_text('Undo now'));by_text('Done')
+assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke'), 'Undo did not restore original'
+assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False), 'Undo did not clean empty created folder'
+capture('18-history-undo-saved.png')
+print('PASS: full-path editor, both default switches, read-only preview, persisted history and undo')

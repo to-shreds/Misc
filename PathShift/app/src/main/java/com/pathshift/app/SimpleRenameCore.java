@@ -72,7 +72,7 @@ public final class SimpleRenameCore {
         validateDestination(sourceRoot, destination, new HashMap<>());
     }
 
-    private static void validateDestination(Path sourceRoot, Path dest,
+    static void validateDestination(Path sourceRoot, Path dest,
             Map<Path,Boolean> sameVolumeCache) throws IOException {
         if (dest == null || !dest.isAbsolute() || dest.getFileName() == null)
             throw new IOException("Replacement must produce a complete absolute file path, beginning with /.");

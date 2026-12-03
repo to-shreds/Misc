@@ -92,7 +92,10 @@ public final class OperationHistory {
     private Batch create(Path root,String find,String replace,boolean ci,boolean mkdir,String undoOf,
             List<Row> rows) throws IOException {
         Files.createDirectories(dir);
-        String id=String.format(Locale.ROOT,"%019d-%s",System.currentTimeMillis(),UUID.randomUUID());
+        long timestamp=System.currentTimeMillis();
+        List<Batch> previous=list();
+        if(!previous.isEmpty())timestamp=Math.max(timestamp,Long.parseLong(previous.get(0).id.substring(0,19))+1);
+        String id=String.format(Locale.ROOT,"%019d-%s",timestamp,UUID.randomUUID());
         Path log=dir.resolve(id+".log"), temp=dir.resolve(id+".tmp");
         Path stage=root.resolve(RenameCore.STAGE_PREFIX+UUID.randomUUID());
         Batch b=new Batch(id,System.currentTimeMillis(),root,stage,log,find,replace,ci,mkdir,undoOf);
@@ -275,8 +278,6 @@ public final class OperationHistory {
         }
         cleanupDirs(b,b.created);
         if(b.stageStarted&&exists(b.stage)){noLinks(b.stage);Files.delete(b.stage);}
-        // A crash between stage mkdir and its completion record can leave an empty
-        // UUID folder. Preserve it if ownership was not durably recorded.
         append(b,"ABORT");b.status="Rolled back";
     }
     private Batch execute(Batch b,PresetCommit.Listener listener) throws IOException {
@@ -371,12 +372,57 @@ public final class OperationHistory {
     public void validateUndo(Batch source) throws IOException {
         List<Row> rows=reverse(source);Batch draft=undoDraft(source,rows);draft.rows.addAll(rows);preflight(draft);
     }
+    private static boolean equalIdentity(Row a,Row b) {
+        return a.size==b.size&&a.modified==b.modified
+            &&(a.key.isEmpty()||b.key.isEmpty()||a.key.equals(b.key));
+    }
+    private static boolean virtualExists(Path p,Map<Path,Row> files,Set<Path> absent){
+        if(files.containsKey(p))return true;
+        if(absent.contains(p))return false;
+        return exists(p);
+    }
+    /** Validate the entire chronological reversal without mutating the real filesystem. */
+    public void validateUndoSequence(List<Batch> todo) throws IOException {
+        if(todo.isEmpty())throw new IOException("Nothing to undo.");
+        validateUndo(todo.get(0));
+        Map<Path,Row> files=new HashMap<>();Set<Path> absent=new HashSet<>();
+        for(Batch batch:todo){
+            List<Row> rows=reverse(batch);
+            Set<Path> sources=new HashSet<>();
+            Set<String> targets=new HashSet<>();
+            for(Row r:rows){
+                noLinks(r.from);noLinks(r.to);
+                Row predicted=files.get(r.from);
+                if(predicted!=null?!equalIdentity(predicted,r):
+                    absent.contains(r.from)||!same(r,r.from))
+                    throw new IOException("Undo would encounter a missing or changed file: "+r.from);
+                if(!sources.add(r.from)||!targets.add(r.to.toString().toLowerCase(Locale.ROOT)))
+                    throw new IOException("Undo has duplicate paths: "+r.to);
+            }
+            for(Row r:rows){
+                if(virtualExists(r.to,files,absent)&&!sources.contains(r.to)){
+                    boolean caseOnly=!files.containsKey(r.to)&&!files.containsKey(r.from)
+                        &&r.from.toString().equalsIgnoreCase(r.to.toString())
+                        &&exists(r.from)&&exists(r.to)&&Files.isSameFile(r.from,r.to);
+                    if(!caseOnly)throw new IOException("Undo destination exists: "+r.to);
+                }
+                for(Path p=r.to.getParent();p!=null;p=p.getParent()){
+                    if(targets.contains(p.toString().toLowerCase(Locale.ROOT))||files.containsKey(p)
+                        ||(!absent.contains(p)&&exists(p)&&!Files.isDirectory(p,LinkOption.NOFOLLOW_LINKS)))
+                        throw new IOException("Undo destination folder is blocked: "+p);
+                }
+            }
+            for(Row r:rows){files.remove(r.from);absent.add(r.from);}
+            for(Row r:rows){files.put(r.to,r);absent.remove(r.to);}
+        }
+    }
     public int undo(List<String> expectedIds,PresetCommit.Listener listener) throws IOException {
         ensureReady();
         if(expectedIds.isEmpty())throw new IOException("No operation selected.");
         List<Batch> todo=undoThrough(expectedIds.get(expectedIds.size()-1));
         List<String> actual=new ArrayList<>();for(Batch b:todo)actual.add(b.id);
         if(!actual.equals(expectedIds))throw new IOException("History changed. Preview undo again.");
+        validateUndoSequence(todo);
         int count=0;
         // Each batch is separately preflighted and journaled. If a later reversal
         // is blocked, previous successful reversals remain recorded in History.

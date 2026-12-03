@@ -9,12 +9,19 @@ import java.util.regex.*;
 public final class AbsolutePathCore {
     private AbsolutePathCore() {}
     public static String absolute(String value) {
-        if (value.startsWith("storage/")) return "/" + value;
-        if (value.startsWith("^storage/")) return "^/" + value.substring(1);
+        if (value.regionMatches(true,0,"storage/",0,8)) return "/" + value;
+        if (value.regionMatches(true,0,"^storage/",0,9)) return "^/" + value.substring(1);
         return value;
     }
     public static String folderPrefix(Path folder) {
-        return Pattern.quote(folder.toAbsolutePath().normalize().toString()) + "/";
+        String path=folder.toAbsolutePath().normalize().toString();
+        StringBuilder result=new StringBuilder();
+        for(int i=0;i<path.length();i++){
+            char c=path.charAt(i);
+            if("\\.^$|?*+()[]{}".indexOf(c)>=0)result.append('\\');
+            result.append(c);
+        }
+        return result.append('/').toString();
     }
     private static Pattern pattern(String regex, boolean insensitive) throws IOException {
         try { return Pattern.compile(absolute(regex),
@@ -85,8 +92,9 @@ public final class AbsolutePathCore {
                         && Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) matches.add(p);
                 }
             }
-            // Multiple case variants must all be searched. If none exists, the
-            // enclosing directory is the only safe root (the regex finds zero).
+            // Multiple case variants must all be searched. A mandatory literal
+            // folder that does not exist cannot match any file.
+            if(matches.isEmpty())throw new IOException("No matching folder: "+chosen.resolve(component));
             if (matches.size() != 1) break;
             chosen = matches.get(0);
         }
@@ -108,19 +116,21 @@ public final class AbsolutePathCore {
                 throw new IOException("Invalid replacement for " + source + ": " + bad.getMessage(), bad);
             }
             if (dest.equals(source)) continue;
-            SimpleRenameCore.validateDestination(root, dest);
             out.add(new PresetCore.Proposal(e, dest));
         }
         return out;
     }
     public static PresetCore.Plan plan(Path root, List<RenameCore.Entry> scan,
             List<PresetCore.Proposal> proposals, boolean createFolders) throws IOException {
-        PresetCore.Plan plan = SimpleRenameCore.plan(root, scan, proposals);
+        PresetCore.Plan plan = PresetCore.plan(root, scan, proposals);
+        Map<Path,Boolean> cache=new HashMap<>();
         Set<String> targets = new HashSet<>();
         for (PresetCore.Proposal p : plan.moves)
             targets.add(p.target.toString().toLowerCase(Locale.ROOT));
         for (PresetCore.Proposal p : plan.moves) {
-            if (!createFolders && !Files.isDirectory(p.target.getParent()))
+            try {SimpleRenameCore.validateDestination(root,p.target,cache);}
+            catch(IOException e){plan.fail(p.entry.path,e.getMessage());continue;}
+            if (!createFolders && (p.target.getParent()==null||!Files.isDirectory(p.target.getParent())))
                 plan.fail(p.entry.path, "Destination folder does not exist (Create new folders is off).");
             for (Path parent = p.target.getParent(); parent != null; parent = parent.getParent()) {
                 if (targets.contains(parent.toString().toLowerCase(Locale.ROOT))) {

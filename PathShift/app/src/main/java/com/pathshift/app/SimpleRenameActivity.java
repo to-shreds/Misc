@@ -529,7 +529,7 @@ public final class SimpleRenameActivity extends Activity {
             try{
                 List<OperationHistory.Batch> todo=history.undoThrough(id);
                 String problem=null;
-                try{history.validateUndo(todo.get(0));}catch(IOException e){problem=e.getMessage();}
+                try{history.validateUndoSequence(todo);}catch(IOException e){problem=e.getMessage();}
                 final String blocker=problem;
                 main.post(()->{busy=false;showUndoPreview(todo,blocker);});
             }catch(Exception e){main.post(()->{busy=false;error(e.getMessage());});}
@@ -537,7 +537,7 @@ public final class SimpleRenameActivity extends Activity {
     }
     private void showUndoPreview(List<OperationHistory.Batch> todo,String blocker){
         historyFrame("Review undo",3);
-        rootView.addView(label(todo.size()+" operation(s), newest first. Each reversal is checked again before moving files. If any is blocked, remaining operations stop. No existing file will be overwritten.",13,MUTED,false),spacing(0,dp(7)));
+        rootView.addView(label(todo.size()+" operation(s), newest first. Paths are checked in advance and again before each reversal. If anything changes, the remaining operations stop. No existing file will be overwritten.",13,MUTED,false),spacing(0,dp(7)));
         if(blocker!=null)rootView.addView(label("Cannot undo: "+blocker,14,DANGER,true),spacing(0,dp(7)));
         List<String> rows=new ArrayList<>(),ids=new ArrayList<>();
         for(OperationHistory.Batch b:todo){
