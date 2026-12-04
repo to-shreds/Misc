@@ -68,7 +68,9 @@ public final class SimpleRenameActivity extends Activity {
     private OperationHistory history;
     private boolean previewing=false;
     private boolean busy=false;
-    private long revision=0;
+    private volatile long revision=0;
+    private boolean checkingPlan=false,saveNeedsPreview=false;
+    private String validationFailure=null;
     private LinearLayout rootView;
     private EditText regexField,replaceField;
     private Switch caseSwitch,folderSwitch;
@@ -111,6 +113,7 @@ public final class SimpleRenameActivity extends Activity {
     private void showEditor() {
         previewing=false;historyPage=0;++revision;
         snapshot=new ArrayList<>();proposals=new ArrayList<>();currentPlan=null;
+        checkingPlan=false;saveNeedsPreview=false;validationFailure=null;
         rootView=vertical();rootView.setBackgroundColor(BG);
         displayRoot(0,0,0,0);
         ScrollView scroller=new ScrollView(this);
@@ -191,6 +194,12 @@ public final class SimpleRenameActivity extends Activity {
         rememberInputs();
         if (!hasFileAccess()) {requestAccess();return;}
         if (regex.isEmpty()) {regexField.setError("Enter a regular expression.");return;}
+        View focused=getCurrentFocus();
+        if(focused!=null){
+            android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+            if(ime!=null)ime.hideSoftInputFromWindow(focused.getWindowToken(),0);
+            focused.clearFocus();
+        }
         final String find=regex,replace=replacement;
         final boolean ci=ignoreCase,mkdir=createFolders;
         final List<Path> volumes=storagePaths();
@@ -210,7 +219,7 @@ public final class SimpleRenameActivity extends Activity {
                     count->main.post(()->progressLabel.setText("Scanned "+count+" paths…")));
                 if(cancelScan.get())throw new IOException("Canceled.");
                 List<PresetCore.Proposal> found=AbsolutePathCore.preview(root,scanned,find,replace,ci);
-                PresetCore.Plan planned=AbsolutePathCore.plan(root,scanned,found,mkdir);
+                PresetCore.Plan planned=AbsolutePathCore.partialPlan(root,scanned,found,mkdir);
                 if(cancelScan.get())throw new IOException("Canceled.");
                 main.post(()->{
                     busy=false;dialog.dismiss();
@@ -228,6 +237,7 @@ public final class SimpleRenameActivity extends Activity {
 
     private void showPreview() {
         previewing=true;++revision;
+        checkingPlan=false;saveNeedsPreview=false;validationFailure=null;
         rootView=vertical();rootView.setBackgroundColor(BG);
         displayRoot(dp(13),dp(8),dp(13),dp(9));
         LinearLayout toolbar=horizontal();
@@ -238,8 +248,12 @@ public final class SimpleRenameActivity extends Activity {
         toolbar.addView(status,new LinearLayout.LayoutParams(0,dp(44),1));
         rootView.addView(toolbar);
         rootView.addView(label("Review changes",24,FG,true),spacing(dp(12),dp(5)));
-        summary=label("",13,MUTED,false);rootView.addView(summary);
-        problems=label("",13,DANGER,false);rootView.addView(problems,spacing(dp(8),dp(7)));
+        summary=label("",13,MUTED,false);summary.setMaxLines(3);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);rootView.addView(summary);
+        problems=label("",13,DANGER,false);problems.setMaxLines(4);
+        problems.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        problems.setOnClickListener(v->{if(!canSave())showSaveBlocker();else if(!currentPlan.itemErrors.isEmpty())showSkippedDetails();});
+        rootView.addView(problems,spacing(dp(8),dp(7)));
         LinearLayout buttons=horizontal();
         Button selectAll=button("Select all",false),none=button("Select none",false);
         buttons.addView(selectAll);
@@ -267,37 +281,91 @@ public final class SimpleRenameActivity extends Activity {
         displayPlan();
     }
 
-    private void replan() {
-        if (!previewing || busy) return;
-        final long requested=++revision;
-        final Path root=sourceFolder.toPath().toAbsolutePath().normalize();
+    private List<PresetCore.Proposal> copyProposals() {
         List<PresetCore.Proposal> copy=new ArrayList<>();
         for(PresetCore.Proposal p:proposals) {
             PresetCore.Proposal item=new PresetCore.Proposal(p.entry,p.originalTarget);
-            item.target=p.target;item.selected=p.selected;
-            copy.add(item);
+            item.target=p.target;item.selected=p.selected;item.skipReason=p.skipReason;copy.add(item);
         }
-        saveButton.setEnabled(false);
+        return copy;
+    }
+    private boolean canSave() {
+        return previewing && !busy && !checkingPlan && !saveNeedsPreview
+            && validationFailure==null && currentPlan!=null && !currentPlan.moves.isEmpty();
+    }
+    private void updateSaveAppearance() {
+        if(saveButton==null)return;
+        boolean ready=canSave();
+        // A blocked button remains tappable to explain why. Never bypass validation.
+        saveButton.setEnabled(true);
+        saveButton.setTextColor(ready?BG:MUTED);
+        saveButton.setBackground(round(ready?ACCENT:PANEL,ready?ACCENT:BORDER,dp(11)));
+        saveButton.setContentDescription(ready?"Save changes":"Save changes (tap for reason)");
+    }
+    private void replan() {
+        if (!previewing || busy) return;
+        if(saveNeedsPreview){updateSaveAppearance();return;}
+        final long requested=++revision;
+        final Path root=sourceFolder.toPath().toAbsolutePath().normalize();
+        final List<PresetCore.Proposal> copy=copyProposals();
+        final List<RenameCore.Entry> scanned=snapshot;
+        final boolean mkdir=createFolders;
+        currentPlan=null;validationFailure=null;checkingPlan=true;
+        numberButton.setVisibility(View.GONE);
         problems.setTextColor(MUTED);problems.setText("Checking destinations…");
+        updateSaveAppearance();
         worker.execute(()->{
+            // Drop queued obsolete validations, especially during rapid selection edits.
+            if(requested!=revision)return;
             PresetCore.Plan next=null;String reason=null;
-            try { next=AbsolutePathCore.plan(root,snapshot,copy,createFolders); }
-            catch(Exception ex) { reason=ex.getMessage(); }
+            try { next=AbsolutePathCore.partialPlan(root,scanned,copy,mkdir); }
+            catch(Exception ex) { reason=ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage(); }
             final PresetCore.Plan finalPlan=next;
             final String fail=reason;
             main.post(()->{
                 if(requested!=revision || busy || !previewing)return;
+                checkingPlan=false;validationFailure=fail;currentPlan=finalPlan;
                 if(fail!=null) {
                     problems.setTextColor(DANGER);
                     problems.setText("Cannot save: "+fail);
-                    saveButton.setEnabled(false);
+                    updateSaveAppearance();
                 } else {
-                    currentPlan=finalPlan;
                     displayPlan();
                     changeAdapter.notifyDataSetChanged();
                 }
             });
         });
+    }
+
+    private void showSaveBlocker() {
+        if(busy){toast("An operation is already running.");return;}
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Cannot save yet");
+        String reason;
+        if(saveNeedsPreview) {
+            reason="The last save attempt did not finish successfully. Run a new preview before saving again."
+                +(validationFailure==null?"":"\n\n"+validationFailure)
+                +"\n\nIf History shows an interrupted operation, recover it first.";
+            dialog.setNegativeButton("OK",null).setPositiveButton("Preview again",(d,w)->{
+                showEditor();beginPreview();
+            });
+        } else {
+            if(checkingPlan)reason="PathShift is checking the selected destinations. Once the check finishes, review the result and tap Save changes again.";
+            else if(validationFailure!=null)reason="The destination check failed:\n"+validationFailure
+                +"\n\nEdit the regex or run another preview.";
+            else if(currentPlan==null)reason="There is no current validated preview. Run Preview changes again.";
+            else if(currentPlan.totalErrors>0){
+                StringBuilder details=new StringBuilder("No valid selected changes remain. "
+                    +"Edit the affected paths or select another file. No existing file will be overwritten.\n\n");
+                for(String issue:currentPlan.issues)details.append(issue).append("\n\n");
+                if(currentPlan.itemErrors.size()>currentPlan.issues.size())details.append("See the individual preview rows for additional problems.");
+                reason=details.toString();
+            } else if(currentPlan.moves.isEmpty())reason=proposals.isEmpty()
+                ?"No file paths would change. Adjust the regex or replacement and preview again."
+                :"Select at least one change to save.";
+            else reason="Run a fresh preview and check the proposed changes.";
+            dialog.setPositiveButton("OK",null);
+        }
+        dialog.setMessage(reason).show();
     }
 
     private void autoNumber() {
@@ -307,16 +375,25 @@ public final class SimpleRenameActivity extends Activity {
         if(fixed==0){toast("No filenames could be numbered. Edit or deselect conflicting files.");return;}
         changeAdapter.notifyDataSetChanged();replan();
     }
+    private void showSkippedDetails(){
+        if(currentPlan==null||currentPlan.itemErrors.isEmpty())return;
+        StringBuilder details=new StringBuilder("These files will be left unchanged. You can edit them or save the other files.\n\n");
+        for(String issue:currentPlan.issues)details.append(issue).append("\n\n");
+        if(currentPlan.itemErrors.size()>currentPlan.issues.size())
+            details.append("The remaining reasons appear on the individual preview rows.");
+        new AlertDialog.Builder(this).setTitle(currentPlan.itemErrors.size()+" problem file(s)")
+            .setMessage(details.toString()).setPositiveButton("OK",null).show();
+    }
     private void displayPlan() {
         if(currentPlan==null || summary==null)return;
-        summary.setText("Searched: "+sourceFolder.getAbsolutePath()+"\n"+snapshot.size()+" paths checked · "+proposals.size()+" proposed · "
-            +currentPlan.moves.size()+" selected");
-        if(currentPlan.totalErrors>0) {
+        int ready=currentPlan.moves.size(),blocked=currentPlan.itemErrors.size();
+        summary.setText("Searched: "+sourceFolder.getAbsolutePath()+"\n"+snapshot.size()+" paths checked · "+proposals.size()+" proposed\n"
+            +ready+" ready · "+blocked+" problems · "+Math.max(0,proposals.size()-ready-blocked)+" not selected");
+        if(blocked>0) {
             problems.setTextColor(DANGER);
-            int duplicates=currentPlan.conflicts.size();
-            problems.setText("Cannot save: "+(duplicates>0?duplicates+" duplicate destination(s). ":"")
-                +currentPlan.totalErrors+" problem(s). No existing files will be overwritten. "
-                +"Edit or deselect the affected items."
+            problems.setText((ready>0?ready+" ready to save. "+blocked+" problem file(s) will be skipped."
+                :"No valid selected changes. "+blocked+" problem file(s).")
+                +" Tap for details."
                 +(currentPlan.issues.isEmpty()?"":"\n"+currentPlan.issues.get(0)));
         } else if(currentPlan.moves.isEmpty()) {
             problems.setTextColor(MUTED);
@@ -327,7 +404,7 @@ public final class SimpleRenameActivity extends Activity {
             problems.setText("Destinations are available. Nothing has been changed yet.");
         }
         numberButton.setVisibility(currentPlan.conflicts.isEmpty()?View.GONE:View.VISIBLE);
-        saveButton.setEnabled(!busy && currentPlan.okay());
+        updateSaveAppearance();
     }
 
     private class ChangeAdapter extends BaseAdapter {
@@ -345,11 +422,10 @@ public final class SimpleRenameActivity extends Activity {
             enabled.setOnCheckedChangeListener((v,checked)->{p.selected=checked;replan();});
             LinearLayout content=vertical();
             content.addView(label(sourceFolder.toPath().resolve(p.entry.path).toString(),12,MUTED,false));
-            content.addView(label("→  "+p.target,13,p.selected?ACCENT:MUTED,true),spacing(dp(5),0));
-            if(currentPlan!=null) {
-                String issue=currentPlan.itemErrors.get(p.entry.path);
-                if(issue!=null)content.addView(label(issue,12,DANGER,false),spacing(dp(5),0));
-            }
+            String issue=currentPlan==null?null:currentPlan.itemErrors.get(p.entry.path);
+            content.addView(label("→  "+p.target,13,issue!=null?DANGER:p.selected?ACCENT:MUTED,true),spacing(dp(5),0));
+            if(issue!=null)content.addView(label("SKIPPED: "+issue,12,DANGER,true),spacing(dp(5),0));
+            else if(!p.selected)content.addView(label("Not selected",12,MUTED,false),spacing(dp(5),0));
             wrapper.addView(content,new LinearLayout.LayoutParams(0,-2,1));
             Button edit=button("Edit",false);wrapper.addView(edit);
             edit.setOnClickListener(v->editTarget(p));
@@ -383,17 +459,36 @@ public final class SimpleRenameActivity extends Activity {
     }
 
     private void confirmSave() {
-        if(busy || currentPlan==null || !currentPlan.okay())return;
-        PresetCore.Plan toCommit=currentPlan;
+        if(!canSave()){showSaveBlocker();return;}
+        final long approvedRevision=revision;
+        final PresetCore.Plan toCommit=currentPlan;
+        final List<PresetCore.Proposal> approved=copyProposals();
+        java.util.Set<String> valid=new java.util.HashSet<>();
+        for(PresetCore.Proposal p:toCommit.moves)valid.add(p.entry.path);
+        for(PresetCore.Proposal p:approved)if(!valid.contains(p.entry.path)){
+            p.skipReason=p.selected?toCommit.itemErrors.get(p.entry.path):"Not selected";
+            p.selected=false;
+        }
+        final int omitted=approved.size()-toCommit.moves.size();
         new AlertDialog.Builder(this).setTitle("Save "+toCommit.moves.size()+" file changes?")
-            .setMessage("This will rename or move the selected files, creating destination "
-                +"folders only where required if enabled. No existing files will be overwritten.\n\n"
-                +"Every change is recorded in History, including interrupted saves. Do not close the app during a save.")
+            .setMessage("Only the valid, selected changes shown in the preview will be attempted."
+                +(omitted>0?"\n\n"+omitted+" file(s) will be skipped.":"")
+                +"\n\nNew folders are created only if enabled. Existing files are never overwritten."
+                +" If a file becomes blocked during saving, it and dependent moves will be skipped if safe to do so."
+                +"\n\nResults and skip reasons are recorded in History.")
             .setNegativeButton("Keep reviewing",null)
-            .setPositiveButton("Save now",(d,w)->performSave(toCommit)).show();
+            .setPositiveButton("Save now",(d,w)->{
+                if(revision!=approvedRevision || !canSave()){
+                    new AlertDialog.Builder(this).setTitle("Preview changed")
+                        .setMessage("Review the current preview and tap Save changes again.")
+                        .setPositiveButton("OK",null).show();
+                    return;
+                }
+                performSave(approved);
+            }).show();
     }
-    private void performSave(PresetCore.Plan toCommit) {
-        busy=true;saveButton.setEnabled(false);
+    private void performSave(List<PresetCore.Proposal> approved) {
+        busy=true;updateSaveAppearance();
         TextView message=label("Checking files…",14,FG,false);
         message.setPadding(dp(20),dp(20),dp(20),dp(20));
         AlertDialog progress=new AlertDialog.Builder(this).setTitle("Saving")
@@ -402,25 +497,40 @@ public final class SimpleRenameActivity extends Activity {
         progress.show();
         final Path root=sourceFolder.toPath();
         final List<RenameCore.Entry> original=snapshot;
+        final String find=regex,replace=replacement;
+        final boolean ci=ignoreCase,mkdir=createFolders;
         worker.execute(()->{
             try {
-                OperationHistory.Batch result=history.save(root,original,proposals,regex,replacement,ignoreCase,createFolders,
-                    update->main.post(()->message.setText(update)));
+                final long[] lastUpdate={0};
+                OperationHistory.Batch result=history.savePartial(root,original,approved,find,replace,ci,mkdir,
+                    update->{
+                        long now=android.os.SystemClock.elapsedRealtime();
+                        if(now-lastUpdate[0]>=80){
+                            lastUpdate[0]=now;main.post(()->message.setText(update));
+                        }
+                    });
                 main.post(()->{
                     busy=false;progress.dismiss();snapshot=new ArrayList<>();
                     proposals=new ArrayList<>();currentPlan=null;
                     showEditor();
-                    new AlertDialog.Builder(this).setTitle("Saved")
-                        .setMessage(result.selectedCount()+" files renamed or moved. Recorded in History.")
+                    new AlertDialog.Builder(this).setTitle(result.selectedCount()>0?"Saved":"No files changed")
+                        .setMessage(result.selectedCount()+" file(s) renamed or moved.\n"
+                            +result.skippedCount()+" file(s) skipped.\n\n"
+                            +"See History for the original paths, successful changes, and individual skip reasons.")
+                        .setNeutralButton("View history",(d,w)->showHistory())
                         .setPositiveButton("Done",null).show();
                 });
             }catch(Exception ex){main.post(()->{
-                busy=false;progress.dismiss();saveButton.setEnabled(false);
-                error("Unable to save: "+ex.getMessage()+"\n\nReview your files before trying again.");
+                busy=false;progress.dismiss();saveNeedsPreview=true;currentPlan=null;
+                validationFailure=ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage();
+                problems.setTextColor(DANGER);problems.setText("Save failed. Preview again.\n"+validationFailure);
+                updateSaveAppearance();
+                new AlertDialog.Builder(this).setTitle("Unable to save")
+                    .setMessage(validationFailure+"\n\nReview your files before trying again. Run a fresh preview, or open History if recovery is required.")
+                    .setPositiveButton("OK",null).show();
             });}
         });
     }
-
 
     private List<Path> storagePaths() {
         List<Path> volumes=new ArrayList<>();
@@ -505,7 +615,7 @@ public final class SimpleRenameActivity extends Activity {
         List<String> rows=new ArrayList<>();
         for(OperationHistory.Row r:b.rows)rows.add((!r.selected?"Skipped":b.status.equals("Completed")?"Changed":
             r.pending>=0?"Location uncertain":r.state==1?"Staged":r.state==2?"Moved":"Original")
-            +"\n"+r.from+"\n→  "+r.to);
+            +"\n"+r.from+"\n→  "+r.to+(r.skipReason.isEmpty()?"":"\nReason: "+r.skipReason));
         for(Path p:b.created.keySet())rows.add("Created folder\n"+p);
         for(String n:b.notes)rows.add("Log\n"+n);
         if(b.status.equals("Interrupted"))rows.add("Recovery staging folder\n"+b.stage);
@@ -513,7 +623,7 @@ public final class SimpleRenameActivity extends Activity {
         if(b.status.equals("Interrupted")){
             Button recovery=button("Preview recovery",true);rootView.addView(recovery);
             recovery.setOnClickListener(v->showRecoveryPreview(b));
-        }else if(b.status.equals("Completed")&&b.undoOf.isEmpty()&&!undone.contains(b.id)){
+        }else if(b.status.equals("Completed")&&b.undoOf.isEmpty()&&!undone.contains(b.id)&&b.selectedCount()>0){
             Button undo=button("Preview undo through this operation",true);rootView.addView(undo);
             undo.setOnClickListener(v->previewUndo(b.id));
         }
@@ -662,11 +772,12 @@ public final class SimpleRenameActivity extends Activity {
         if(Build.VERSION.SDK_INT>=35)rootView.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets safe=insets.getInsets(android.view.WindowInsets.Type.systemBars()
                 |android.view.WindowInsets.Type.ime());
-            v.setPadding(left,top+safe.top,right,bottom+safe.bottom);
+            v.setPadding(left+safe.left,top+safe.top,right+safe.right,bottom+safe.bottom);
             return insets;
         });
         else rootView.setPadding(left,top,right,bottom);
         setContentView(rootView);
+        rootView.requestApplyInsets();
     }
     private void error(String msg){new AlertDialog.Builder(this).setTitle("PathShift")
         .setMessage(msg==null?"Unknown error":msg).setPositiveButton("OK",null).show();}

@@ -148,4 +148,78 @@ public final class AbsolutePathCore {
         }
         return plan;
     }
+
+    /**
+     * Main editor only: keep independent valid moves even when some rows fail.
+     * A row whose target is another source depends on that source moving.
+     * Propagate skipped rows through those dependencies before any save.
+     * Strict plan() remains unchanged for the legacy/core APIs.
+     */
+    public static PresetCore.Plan partialPlan(Path root,List<RenameCore.Entry> scan,
+            List<PresetCore.Proposal> proposals,boolean createFolders) throws IOException {
+        Path base=root.toAbsolutePath().normalize();
+        PresetCore.Plan result=plan(base,scan,proposals,createFolders);
+        Map<Path,PresetCore.Proposal> sources=new HashMap<>();
+        Map<String,List<PresetCore.Proposal>> dependents=new HashMap<>();
+        Map<Path,Boolean> sourceVolumes=new HashMap<>();
+        for(PresetCore.Proposal p:result.moves){
+            Path source=base.resolve(p.entry.path).normalize();
+            PresetCore.Proposal previous=sources.put(source,p);
+            if(previous!=null){
+                result.fail(previous.entry.path,"Duplicate source path.");
+                result.fail(p.entry.path,"Duplicate source path.");
+            }
+            try{
+                for(Path walk=source;walk!=null;walk=walk.getParent())
+                    if(Files.isSymbolicLink(walk))throw new IOException("Linked source path not supported: "+walk);
+                java.nio.file.attribute.BasicFileAttributes attrs=Files.readAttributes(source,
+                    java.nio.file.attribute.BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+                String key=attrs.fileKey()==null?"":attrs.fileKey().toString();
+                if(!attrs.isRegularFile()||attrs.size()!=p.entry.size
+                    ||attrs.lastModifiedTime().toMillis()!=p.entry.modified
+                    ||(!p.entry.fileKey.isEmpty()&&!p.entry.fileKey.equals(key)))
+                    throw new IOException("Source file changed since Preview: "+source);
+                Boolean same=sourceVolumes.get(source.getParent());
+                if(same==null){
+                    same=PresetCore.sameVolume(base,source.getParent());
+                    sourceVolumes.put(source.getParent(),same);
+                }
+                if(!same)throw new IOException("Source is on another storage volume: "+source);
+            }catch(IOException|SecurityException e){
+                result.fail(p.entry.path,"Source unavailable or changed: "+(e.getMessage()==null?source:e.getMessage()));
+            }
+        }
+        for(PresetCore.Proposal p:result.moves){
+            Path source=base.resolve(p.entry.path).normalize(),target=p.target;
+            if(!target.isAbsolute()||result.itemErrors.containsKey(p.entry.path))continue;
+            PresetCore.Proposal dependency=sources.get(target.normalize());
+            if(dependency!=null&&dependency!=p){
+                dependents.computeIfAbsent(dependency.entry.path,k->new ArrayList<>()).add(p);
+            }
+            // A lower-case textual match alone does not prove the existing file
+            // belongs to a selected row. Only a true case-only rename of this
+            // same file may bypass an existing-target check.
+            try{
+                if(Files.exists(target,LinkOption.NOFOLLOW_LINKS)&&dependency==null
+                    &&!(source.toString().equalsIgnoreCase(target.toString())
+                        &&Files.isSameFile(source,target))){
+                    result.fail(p.entry.path,"Destination already exists: "+target);
+                }
+            }catch(IOException|SecurityException ex){
+                result.fail(p.entry.path,"Cannot verify destination: "+target);
+            }
+        }
+        ArrayDeque<String> blocked=new ArrayDeque<>(result.itemErrors.keySet());
+        while(!blocked.isEmpty()){
+            String path=blocked.removeFirst();
+            List<PresetCore.Proposal> list=dependents.get(path);
+            if(list==null)continue;
+            for(PresetCore.Proposal p:list)if(!result.itemErrors.containsKey(p.entry.path)){
+                result.fail(p.entry.path,"Destination depends on a skipped file: "+base.resolve(path));
+                blocked.addLast(p.entry.path);
+            }
+        }
+        result.moves.removeIf(p->result.itemErrors.containsKey(p.entry.path));
+        return result;
+    }
 }

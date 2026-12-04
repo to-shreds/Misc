@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.0.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.2.apk'))
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 # The emulator may ignore the package-scoped appop when Android's shared-storage
 # service has not finished booting. Grant the UID-scoped op and restart the app.
@@ -279,13 +279,13 @@ print('PASS: Find/Rename, external destination, nested source/destination FB cat
 
 
 
-# Full absolute path editor, exactly two switches, persistent multi-undo.
-print('Simple Rename: full absolute path regex, folder creation switch, and History')
+# Full absolute path editor, exactly two switches, partial saves and persistent undo.
+print('Simple Rename: full absolute path regex, safe partial saves, and History')
 tap(by_text('Done'))
 adb('shell','mkdir','-p','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
-simple_file=OUTPUT/'simple_photo.jpg'
-simple_file.write_text('simple-demo')
-push_fixture(simple_file,'/sdcard/Download/PathShiftSmoke/SimpleSmoke/simple_photo.jpg')
+for name in ('simple_photo.jpg','blocked_photo.jpg','late_photo.jpg'):
+    fixture=OUTPUT/name;fixture.write_text('source-'+name)
+    push_fixture(fixture,'/sdcard/Download/PathShiftSmoke/SimpleSmoke/'+name)
 adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
 by_text('Rename files')
 capture('14-simple-editor.png')
@@ -294,7 +294,6 @@ def input_paths(find,replacement):
         fields=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
         assert len(fields)==2
         tap(fields[index])
-        # Move to end and clear previous input; quote the shell's regex metacharacters.
         adb('shell','input','keyevent','123')
         old=fields[index].attrib.get('text','')
         if old.startswith('/storage/') and old not in (r'/storage/emulated/0/Download/(.*)\.jpg','/storage/emulated/0/Download/$1.png'):
@@ -303,9 +302,17 @@ def input_paths(find,replacement):
         adb('shell','input','keyevent','4')
     values=[n.attrib.get('text') for n in nodes(xml()) if n.attrib.get('class')=='android.widget.EditText']
     assert values==[find,replacement], values
+def contains_text(part):
+    for _ in range(20):
+        found=[n for n in nodes(xml()) if part in n.attrib.get('text','')]
+        if found:return found[0]
+        time.sleep(0.4)
+    raise AssertionError('Missing text: '+part)
 prefix='/storage/emulated/0/Download/PathShiftSmoke/'
-find=prefix+'SimpleSmoke/SIMPLE_PHOTO[.]JPG'
-dest=prefix+'SimpleDestination/simple_photo.jpg'
+src='/sdcard/Download/PathShiftSmoke/SimpleSmoke/'
+out='/sdcard/Download/PathShiftSmoke/SimpleDestination/'
+find=prefix+'SimpleSmoke/(SIMPLE_PHOTO|BLOCKED_PHOTO|LATE_PHOTO)[.]JPG'
+dest=prefix+'SimpleDestination/$1/$1.jpg'
 input_paths(find,dest)
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
 assert len(switches)==2
@@ -313,41 +320,70 @@ assert switches[0].attrib.get('checked')=='false' and switches[1].attrib.get('ch
 tap(switches[0]);tap(by_text('Preview changes'))
 by_text('Review changes')
 by_text('No file paths would change. Adjust the regex or replacement.')
-tap(by_text('Edit regex'))
+tap(by_text('Save changes'));by_text('Cannot save yet')
+by_text('No file paths would change. Adjust the regex or replacement and preview again.')
+tap(by_text('OK'));tap(by_text('Edit regex'))
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
 tap(switches[0])
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
-tap(switches[1]);tap(by_text('Preview changes'))
-by_text('Review changes')
-assert any('Destination folder does not exist' in n.attrib.get('text','') for n in nodes(xml()))
-assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
+tap(switches[1]);tap(by_text('Preview changes'));by_text('Review changes')
+tap(by_text('Save changes'));by_text('Cannot save yet')
+contains_text('Destination folder does not exist')
+capture('15a-blocked-save-feedback.png')
+tap(by_text('OK'))
+assert not adb('shell','ls',out,check=False)
 tap(by_text('Edit regex'))
+# Create an occupied destination before preview. Other rows must remain savable.
+adb('shell','mkdir','-p',out+'blocked_photo')
+blocker=OUTPUT/'blocker.txt';blocker.write_text('existing-destination')
+push_fixture(blocker,out+'blocked_photo/blocked_photo.jpg')
 switches=[n for n in nodes(xml()) if n.attrib.get('class')=='android.widget.Switch']
-tap(switches[1]);tap(by_text('Preview changes'))
-by_text('Review changes');by_text('Destinations are available. Nothing has been changed yet.')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke')
-assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False)
-capture('15-simple-fullpath-preview.png')
+tap(switches[1]);tap(by_text('Preview changes'));by_text('Review changes')
+contains_text('2 ready to save. 1 problem file(s) will be skipped.')
+assert 'simple_photo.jpg' in adb('shell','ls',src)
+assert not adb('shell','ls',out+'simple_photo',check=False)
+capture('15-simple-partial-preview.png')
+tap(by_text('Select none'));by_text('Select at least one change to save.')
+tap(by_text('Save changes'));by_text('Cannot save yet');by_text('Select at least one change to save.')
+tap(by_text('OK'));tap(by_text('Select all'))
+contains_text('2 ready to save. 1 problem file(s) will be skipped.')
+tap(by_text('Save changes'));by_text('Save 2 file changes?');tap(by_text('Keep reviewing'))
+assert 'simple_photo.jpg' in adb('shell','ls',src)
+# A new unrelated file and a new destination collision after preview must not
+# block the independent valid move. Previously excluded rows remain excluded.
+extra=OUTPUT/'extra_after_preview.txt';extra.write_text('unrelated')
+push_fixture(extra,src+'extra_after_preview.txt')
+adb('shell','mkdir','-p',out+'late_photo')
+push_fixture(blocker,out+'late_photo/late_photo.jpg')
 tap(by_text('Save changes'));tap(by_text('Save now'));by_text('Saved')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination')
+contains_text('1 file(s) renamed or moved.')
+contains_text('2 file(s) skipped.')
+assert 'simple_photo.jpg' in adb('shell','ls',out+'simple_photo')
+assert 'simple_photo.jpg' not in adb('shell','ls',src)
+assert 'blocked_photo.jpg' in adb('shell','ls',src)
+assert 'late_photo.jpg' in adb('shell','ls',src)
+assert adb('shell','cat',out+'blocked_photo/blocked_photo.jpg')=='existing-destination'
+assert adb('shell','cat',out+'late_photo/late_photo.jpg')=='existing-destination'
+capture('16-simple-partial-saved.png')
 tap(by_text('Done'))
-capture('16-simple-saved.png')
-# Restart before looking at the persisted operation.
 adb('shell','am','force-stop','com.pathshift.app')
 adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
 tap(by_text('History'));by_text('Operation History')
 entry=[]
 for attempt in range(15):
     entry=[n for n in nodes(xml()) if 'Saved  ·  1 selected' in n.attrib.get('text','')]
-    if entry: break
+    if entry:break
     time.sleep(1)
-assert entry, 'History entry missing'
+assert entry,'History entry missing'
 tap(entry[0]);by_text('Operation details')
+contains_text('1 selected · 2 skipped')
 tap(by_text('Preview undo through this operation'));by_text('Review undo')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination')
+assert 'simple_photo.jpg' in adb('shell','ls',out+'simple_photo')
 capture('17-history-undo-preview.png')
 tap(by_text('Undo changes'));tap(by_text('Undo now'));by_text('Done')
-assert 'simple_photo.jpg' in adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleSmoke'), 'Undo did not restore original'
-assert not adb('shell','ls','/sdcard/Download/PathShiftSmoke/SimpleDestination',check=False), 'Undo did not clean empty created folder'
+assert 'simple_photo.jpg' in adb('shell','ls',src),'Undo did not restore original'
+assert not adb('shell','ls',out+'simple_photo',check=False),'Undo did not clean empty created folder'
+assert adb('shell','cat',out+'blocked_photo/blocked_photo.jpg')=='existing-destination'
+assert adb('shell','cat',out+'late_photo/late_photo.jpg')=='existing-destination'
 capture('18-history-undo-saved.png')
-print('PASS: full-path editor, both default switches, read-only preview, persisted history and undo')
+print('PASS: blocked Save feedback, partial preview, late collision skip, history persistence and undo')

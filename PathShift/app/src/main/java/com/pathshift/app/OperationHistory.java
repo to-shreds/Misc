@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class OperationHistory {
     public static final class Row {
         public final Path from, to;
-        public final boolean selected;
+        public boolean selected;
+        public String skipReason="";
         final long size, modified;
         final String key;
         int state; // 0 original, 1 staging, 2 destination
@@ -75,7 +76,13 @@ public final class OperationHistory {
         for(Path walk=p;walk!=null;walk=walk.getParent())
             if(Files.isSymbolicLink(walk))throw new IOException("Linked path not supported: "+walk);
     }
+    private static final class JournalException extends IOException {
+        JournalException(IOException cause){super("Could not write the operation journal: "+cause.getMessage(),cause);}
+    }
     private static void append(Batch b,String line) throws IOException {
+        try{appendRecord(b,line);}catch(IOException e){throw new JournalException(e);}
+    }
+    private static void appendRecord(Batch b,String line) throws IOException {
         // Discard only an incomplete final record left by a crash before appending.
         try(RandomAccessFile f=new RandomAccessFile(b.log.toFile(),"rw")) {
             long end=f.length();
@@ -105,7 +112,7 @@ public final class OperationHistory {
             w.write("H\t1\t"+b.time+"\t"+enc(root.toString())+"\t"+enc(stage.toString())+"\t"
                 +enc(find)+"\t"+enc(replace)+"\t"+ci+"\t"+mkdir+"\t"+enc(undoOf)+"\n");
             for(Row r:rows) w.write("R\t"+enc(r.from.toString())+"\t"+enc(r.to.toString())+"\t"
-                +r.selected+"\t"+r.size+"\t"+r.modified+"\t"+enc(r.key)+"\n");
+                +r.selected+"\t"+r.size+"\t"+r.modified+"\t"+enc(r.key)+"\t"+enc(r.skipReason)+"\n");
             w.write("READY\n");w.flush();os.getFD().sync();
         }
         try { Files.move(temp,log,StandardCopyOption.ATOMIC_MOVE); }
@@ -127,8 +134,16 @@ public final class OperationHistory {
                         b=new Batch(name.substring(0,name.length()-4),Long.parseLong(p[2]),
                             Paths.get(dec(p[3])),Paths.get(dec(p[4])),log,dec(p[5]),dec(p[6]),
                             Boolean.parseBoolean(p[7]),Boolean.parseBoolean(p[8]),dec(p[9]));break;
-                    case "R": b.rows.add(new Row(Paths.get(dec(p[1])),Paths.get(dec(p[2])),
-                            Boolean.parseBoolean(p[3]),Long.parseLong(p[4]),Long.parseLong(p[5]),dec(p[6])));break;
+                    case "R": {
+                        Row row=new Row(Paths.get(dec(p[1])),Paths.get(dec(p[2])),
+                            Boolean.parseBoolean(p[3]),Long.parseLong(p[4]),Long.parseLong(p[5]),dec(p[6]));
+                        if(p.length>7)row.skipReason=dec(p[7]);
+                        b.rows.add(row);break;
+                    }
+                    case "SKIP": {
+                        Row row=b.rows.get(Integer.parseInt(p[1]));
+                        row.selected=false;row.skipReason=dec(p[2]);break;
+                    }
                     case "READY": ready=true;break;
                     case "STAGE_INTENT": b.stageStarted=true;break;
                     case "STAGE": b.stageCreated=true;b.stageStarted=true;break;
@@ -179,13 +194,14 @@ public final class OperationHistory {
     private static void note(Batch b,String message) throws IOException {
         append(b,"NOTE\t"+enc(message));b.notes.add(message);
     }
-    private static void preflight(Batch b) throws IOException {
+    private static void preflight(Batch b) throws IOException {preflightRows(b,b.rows);}
+    private static void preflightRows(Batch b,List<Row> rows) throws IOException {
         if(!Files.isDirectory(b.root,LinkOption.NOFOLLOW_LINKS))
             throw new IOException("Storage folder unavailable: "+b.root);
         noLinks(b.root);
         Set<Path> sources=new HashSet<>();
         Set<String> destinations=new HashSet<>();
-        for(Row r:b.rows)if(r.selected) {
+        for(Row r:rows)if(r.selected) {
             noLinks(r.from);noLinks(r.to);
             if(!same(r,r.from))throw new IOException("File changed or missing: "+r.from);
             if(!sources.add(r.from))throw new IOException("Duplicate source: "+r.from);
@@ -197,7 +213,7 @@ public final class OperationHistory {
             if(!b.createFolders && !Files.isDirectory(r.to.getParent()))
                 throw new IOException("Destination folder missing: "+r.to.getParent());
         }
-        for(Row r:b.rows)if(r.selected) {
+        for(Row r:rows)if(r.selected) {
             if(exists(r.to)&&!sources.contains(r.to)) {
                 // Permit a case-only rename of the same file, not an unrelated file.
                 if(!r.from.toString().equalsIgnoreCase(r.to.toString()) || !Files.isSameFile(r.from,r.to))
@@ -222,14 +238,15 @@ public final class OperationHistory {
         append(b,"D\t"+index+"\t"+next);r.state=next;r.pending=-1;
     }
     private static void reconcile(Batch b) throws IOException {
-        for(int i=0;i<b.rows.size();i++) {
-            Row r=b.rows.get(i);if(r.pending<0)continue;
+        for(int i=0;i<b.rows.size();i++)reconcileRow(b,i);
+    }
+    private static void reconcileRow(Batch b,int i) throws IOException {
+            Row r=b.rows.get(i);if(r.pending<0)return;
             Path from=b.location(i,r.state),to=b.location(i,r.pending);
             boolean a=same(r,from),z=same(r,to);
             if(a==z)throw new IOException("Cannot establish file identity safely: "+from+" / "+to);
             int actual=z?r.pending:r.state;
             append(b,"D\t"+i+"\t"+actual);r.state=actual;r.pending=-1;
-        }
     }
     private static void folders(Batch b,Path parent) throws IOException {
         noLinks(parent);
@@ -341,6 +358,143 @@ public final class OperationHistory {
         }
         return execute(b,listener);
     }
+
+    private static String message(Exception e){
+        return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+    }
+    private static void skip(Batch b,int index,String reason)throws IOException{
+        Row row=b.rows.get(index);
+        if(row.state!=0||row.pending>=0)throw new IOException("Cannot skip a file until restored: "+row.from);
+        append(b,"SKIP\t"+index+"\t"+enc(reason));
+        row.selected=false;row.skipReason=reason;
+    }
+    /**
+     * Independent components of the source/destination graph. A -> B and
+     * B -> C (or a swap) must succeed or be restored together. Other
+     * components may continue after a safely restored failure.
+     */
+    private static List<List<Integer>> components(Batch b){
+        Map<Path,Integer> sources=new HashMap<>();
+        Map<Integer,List<Integer>> links=new HashMap<>();
+        for(int i=0;i<b.rows.size();i++)if(b.rows.get(i).selected)
+            sources.put(b.rows.get(i).from,i);
+        for(int i=0;i<b.rows.size();i++)if(b.rows.get(i).selected){
+            Integer j=sources.get(b.rows.get(i).to);
+            if(j!=null&&j!=i){
+                links.computeIfAbsent(i,k->new ArrayList<>()).add(j);
+                links.computeIfAbsent(j,k->new ArrayList<>()).add(i);
+            }
+        }
+        Set<Integer> seen=new HashSet<>();
+        List<List<Integer>> groups=new ArrayList<>();
+        for(int i=0;i<b.rows.size();i++)if(b.rows.get(i).selected&&seen.add(i)){
+            List<Integer> group=new ArrayList<>();
+            ArrayDeque<Integer> queue=new ArrayDeque<>();queue.add(i);
+            while(!queue.isEmpty()){
+                int n=queue.removeFirst();group.add(n);
+                List<Integer> neighbors=links.get(n);
+                if(neighbors!=null)for(int next:neighbors)if(seen.add(next))queue.addLast(next);
+            }
+            Collections.sort(group);groups.add(group);
+        }
+        return groups;
+    }
+    private static void restoreComponent(Batch b,List<Integer> group,PresetCommit.Listener listener)throws IOException{
+        for(int i:group)reconcileRow(b,i);
+        for(int i=group.size()-1;i>=0;i--){
+            int index=group.get(i);
+            if(b.rows.get(index).state==2){
+                listener.message("Restoring "+b.rows.get(index).to);
+                move(b,index,1);
+            }
+        }
+        for(int i=group.size()-1;i>=0;i--){
+            int index=group.get(i);
+            if(b.rows.get(index).state==1)move(b,index,0);
+        }
+    }
+    private Batch executePartial(Batch b,PresetCommit.Listener listener)throws IOException{
+        try{
+            List<List<Integer>> groups=components(b);
+            if(!groups.isEmpty()){
+                // One common private-to-the-batch staging directory, created only
+                // after the durable manifest exists and Save was confirmed.
+                append(b,"STAGE_INTENT");b.stageStarted=true;
+                Files.createDirectory(b.stage);
+                append(b,"STAGE");b.stageCreated=true;
+            }
+            for(List<Integer> group:groups){
+                List<Row> rows=new ArrayList<>();
+                for(int i:group)rows.add(b.rows.get(i));
+                try{
+                    preflightRows(b,rows);
+                    for(int i:group){
+                        listener.message("Preparing "+b.rows.get(i).from);
+                        move(b,i,1);
+                    }
+                    for(int i:group){
+                        Row row=b.rows.get(i);
+                        listener.message("Moving to "+row.to);
+                        folders(b,row.to.getParent());
+                        move(b,i,2);
+                    }
+                }catch(JournalException fatal){
+                    throw fatal; // Never continue after a journal write failure.
+                }catch(IOException|SecurityException failure){
+                    // If the original paths cannot be restored unambiguously,
+                    // stop the entire batch and leave recovery to the journal.
+                    restoreComponent(b,group,listener);
+                    String reason=(group.size()>1?"Linked moves skipped: ":"File skipped: ")+message(failure);
+                    for(int i:group)skip(b,i,reason);
+                }
+            }
+            // Any folder created only for a failed component should not remain.
+            // Nonempty folders, including successful destinations, are preserved.
+            cleanupDirs(b,b.created);
+            append(b,"COMMIT");b.status="Completed";
+        }catch(Exception err){
+            try{
+                Batch recorded=read(b.log);
+                if(recorded.status.equals("Completed"))return recorded;
+                note(recorded,"Save stopped: "+message(err));
+                restore(recorded,listener);
+            }catch(Exception recovery){
+                throw new IOException("Save interrupted; open History to review recovery. "
+                    +message(recovery)+" (journal "+b.id+")",err);
+            }
+            throw new IOException("Save stopped; completed changes were restored: "+message(err),err);
+        }
+        if(b.stageCreated)try{Files.delete(b.stage);}catch(IOException ignored){}
+        return b;
+    }
+    /**
+     * Save only the explicitly approved valid subset. Recheck its rows at the
+     * last moment, never add newly-valid rows that the preview excluded, and
+     * keep skipped files and reasons in the same operation journal.
+     */
+    public Batch savePartial(Path root,List<RenameCore.Entry> snapshot,List<PresetCore.Proposal> approved,
+            String find,String replacement,boolean ci,boolean mkdir,PresetCommit.Listener listener)throws IOException{
+        ensureReady();
+        root=root.toAbsolutePath().normalize();
+        BatchCommit.ensureNoUnfinishedBatch(root);
+        PresetCore.Plan current=AbsolutePathCore.partialPlan(root,snapshot,approved,mkdir);
+        Set<String> valid=new HashSet<>();
+        for(PresetCore.Proposal p:current.moves)valid.add(p.entry.path);
+        List<Row> rows=new ArrayList<>();
+        for(PresetCore.Proposal p:approved){
+            Path source=root.resolve(p.entry.path).normalize();
+            boolean selected=p.selected&&valid.contains(p.entry.path);
+            Row row=new Row(source,p.target,selected,p.entry.size,p.entry.modified,p.entry.fileKey);
+            if(!selected){
+                String reason=p.selected?current.itemErrors.get(p.entry.path):p.skipReason;
+                row.skipReason=reason==null?"Not selected":reason;
+            }
+            rows.add(row);
+        }
+        Batch b=create(root,find,replacement,ci,mkdir,"",rows);
+        return executePartial(b,listener);
+    }
+
     public void recover(String id,PresetCommit.Listener listener) throws IOException {
         for(Batch b:list())if(b.id.equals(id)&&b.status.equals("Interrupted")) {
             note(b,"Recovery requested");restore(b,listener);return;
@@ -352,7 +506,7 @@ public final class OperationHistory {
         List<Batch> all=list();Set<String> undone=undone(all);List<Batch> out=new ArrayList<>();
         for(Batch b:all) {
             if(b.status.equals("Interrupted"))throw new IOException("Recover the interrupted operation first.");
-            if(!b.status.equals("Completed")||!b.undoOf.isEmpty()||undone.contains(b.id))continue;
+            if(!b.status.equals("Completed")||!b.undoOf.isEmpty()||undone.contains(b.id)||b.selectedCount()==0)continue;
             out.add(b);
             if(b.id.equals(id))return out;
         }
@@ -462,7 +616,8 @@ public final class OperationHistory {
                 if(!f)w.write(",");f=false;
                 w.write("{\"original\":"+json(r.from.toString())+",\"destination\":"+json(r.to.toString())
                     +",\"selected\":"+r.selected+",\"state\":"+json(!r.selected?"Skipped":r.state==0?"Original":r.state==1?"Staged":"Destination")
-                    +",\"size\":"+r.size+",\"modifiedMillis\":"+r.modified+",\"pending\":"+r.pending+"}");
+                    +",\"size\":"+r.size+",\"modifiedMillis\":"+r.modified+",\"pending\":"+r.pending
+                    +",\"skipReason\":"+json(r.skipReason)+"}");
             }
             w.write("],\"createdFolders\":[");f=true;
             for(Path p:b.created.keySet()){if(!f)w.write(",");f=false;w.write(json(p.toString()));}
