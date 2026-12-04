@@ -796,7 +796,7 @@ public final class SimpleRenameActivity extends Activity {
     }
     private void showWarnings(List<String> warnings){
         if(warnings.isEmpty())return;
-        Button details=button(warnings.size()+" scan warning(s) — view",false);
+        Button details=button(warnings.size()+" scan warning(s) (view)",false);
         details.setTextColor(DANGER);
         details.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Scan warnings")
             .setItems(warnings.toArray(new String[0]),null).setPositiveButton("OK",null).show());

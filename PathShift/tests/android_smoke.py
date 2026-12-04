@@ -423,7 +423,9 @@ assert adb('shell','cat',maint+'files/.hidden')=='same-content'
 capture('20-cleanup-results.png')
 tap(by_text('Done'));tap(by_text('Cleanup history'));by_text('Cleanup history');contains_text('3 deleted · 1 skipped')
 tap(contains_text('3 deleted · 1 skipped'));by_text('Cleanup details')
-tap(by_text('Back'));tap(by_text('Back'));tap(by_text('Back'));by_text('Rename files')
+tap(by_text('Back'));contains_text('3 deleted · 1 skipped')
+tap(by_text('Back'));by_text('Choose parent folder')
+tap(by_text('Back'));by_text('Rename files')
 tap(by_text('More'));tap(by_text('Find duplicate files'));by_text('Choose parent folder')
 tap(by_text('Find duplicates'));by_text('Duplicate files')
 # same-content occurs three times; diff-content occurs twice after late arrival.
