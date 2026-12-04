@@ -102,7 +102,7 @@ def capture(name):
 
 
 print('Install/launch')
-adb('install','-r',str(ROOT/'dist'/'PathShift-0.6.2.apk'))
+adb('install','-r',str(ROOT/'dist'/'PathShift-0.7.0.apk'))
 wait_for_shared_storage('/sdcard/Download/PathShiftSmoke')
 # The emulator may ignore the package-scoped appop when Android's shared-storage
 # service has not finished booting. Grant the UID-scoped op and restart the app.
@@ -387,3 +387,49 @@ assert adb('shell','cat',out+'blocked_photo/blocked_photo.jpg')=='existing-desti
 assert adb('shell','cat',out+'late_photo/late_photo.jpg')=='existing-destination'
 capture('18-history-undo-saved.png')
 print('PASS: blocked Save feedback, partial preview, late collision skip, history persistence and undo')
+
+# Separate maintenance tools; no changes to regex or rename history.
+print('Empty-folder cleanup and duplicate finder')
+tap(by_text('OK'))
+adb('shell','am','force-stop','com.pathshift.app')
+adb('shell','am','start','-W','-n','com.pathshift.app/.SimpleRenameActivity')
+by_text('Rename files')
+maint='/sdcard/Download/MaintenanceSmoke/'
+adb('shell','mkdir','-p',maint+'empty/deep',maint+'leaf',maint+'late',maint+'files/sub')
+same=OUTPUT/'same.bin';same.write_text('same-content')
+diff=OUTPUT/'diff.bin';diff.write_text('diff-content')
+push_fixture(same,maint+'files/one.bin')
+push_fixture(same,maint+'files/sub/two.jpg')
+push_fixture(diff,maint+'files/sub/different.bin')
+push_fixture(same,maint+'files/.hidden')
+tap(by_text('More'));tap(by_text('Find empty folders'));by_text('Choose parent folder')
+tap(by_text('Choose parent folder'))
+# Starting folder may be the last Simple Rename root. Select internal storage
+# explicitly to make the test independent of saved paths.
+tap(by_text('Storage'));tap(by_text('/storage/emulated/0'))
+tap(by_text('Download/'));tap(by_text('MaintenanceSmoke/'));tap(by_text('Use this folder'))
+tap(by_text('Preview empty folders'));by_text('Review empty folders')
+contains_text('4 empty subfolder(s)')
+assert adb('shell','ls',maint+'empty')=='deep'
+capture('19-empty-folders-preview.png')
+# A newly arrived file cannot be deleted or cause other folders to be skipped.
+push_fixture(diff,maint+'late/arrived.bin')
+tap(by_text('Delete selected'));by_text('Delete 4 empty folder(s)?');tap(by_text('Delete now'))
+by_text('Cleanup results');by_text('3 deleted · 1 skipped')
+assert not adb('shell','ls',maint+'empty',check=False)
+assert not adb('shell','ls',maint+'leaf',check=False)
+assert adb('shell','cat',maint+'late/arrived.bin')=='diff-content'
+assert adb('shell','cat',maint+'files/.hidden')=='same-content'
+capture('20-cleanup-results.png')
+tap(by_text('Done'));tap(by_text('Cleanup history'));by_text('Cleanup history');contains_text('3 deleted · 1 skipped')
+tap(contains_text('3 deleted · 1 skipped'));by_text('Cleanup details')
+tap(by_text('Back'));tap(by_text('Back'));tap(by_text('Back'));by_text('Rename files')
+tap(by_text('More'));tap(by_text('Find duplicate files'));by_text('Choose parent folder')
+tap(by_text('Find duplicates'));by_text('Duplicate files')
+# same-content occurs three times; diff-content occurs twice after late arrival.
+by_text('2 duplicate group(s) · 5 files')
+assert adb('shell','cat',maint+'files/one.bin')=='same-content'
+assert adb('shell','cat',maint+'files/sub/two.jpg')=='same-content'
+assert adb('shell','cat',maint+'files/sub/different.bin')=='diff-content'
+capture('21-duplicates-results.png')
+print('PASS: read-only empty-folder preview, late nonempty skip, cleanup log, recursive SHA-256 duplicate groups')

@@ -65,6 +65,9 @@ public final class SimpleRenameActivity extends Activity {
     private boolean ignoreCase=true;
     private boolean createFolders=true;
     private int historyPage=0;
+    private int maintenancePage=0;
+    private boolean duplicateTool=false;
+    private File maintenanceParent;
     private OperationHistory history;
     private boolean previewing=false;
     private boolean busy=false;
@@ -100,6 +103,9 @@ public final class SimpleRenameActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if (busy) { toast("Finish the current operation before leaving.");return; }
+        if(maintenancePage==4){showCleanupHistory();return;}
+        if(maintenancePage>1){showMaintenanceEditor(duplicateTool);return;}
+        if(maintenancePage==1){showEditor();return;}
         if(historyPage>1){showHistory();return;}
         if (previewing||historyPage==1) {showEditor();return;}
         super.onBackPressed();
@@ -111,7 +117,7 @@ public final class SimpleRenameActivity extends Activity {
     }
 
     private void showEditor() {
-        previewing=false;historyPage=0;++revision;
+        previewing=false;historyPage=0;maintenancePage=0;++revision;
         snapshot=new ArrayList<>();proposals=new ArrayList<>();currentPlan=null;
         checkingPlan=false;saveNeedsPreview=false;validationFailure=null;
         rootView=vertical();rootView.setBackgroundColor(BG);
@@ -129,10 +135,20 @@ public final class SimpleRenameActivity extends Activity {
         Button more=button("More",false);brand.addView(more);
         more.setOnClickListener(v->new AlertDialog.Builder(this)
             .setTitle("Other tools")
-            .setItems(new String[]{"Legacy tools (not recorded in History)"},(d,index)->{
+            .setItems(new String[]{"Find empty folders","Find duplicate files","Legacy tools (not recorded in History)"},(d,index)->{
                 rememberInputs();
-                try{history.checkReady();startActivity(new Intent(this,MainActivity.class));}
-                catch(IOException e){error(e.getMessage());}
+                if(index<2){
+                    if(maintenanceParent==null){
+                        String saved=getPreferences(MODE_PRIVATE).getString("maintenance_parent","");
+                        maintenanceParent=saved.isEmpty()?sourceFolder:new File(saved);
+                        if(maintenanceParent==null||!maintenanceParent.isDirectory())
+                            maintenanceParent=Environment.getExternalStorageDirectory();
+                    }
+                    showMaintenanceEditor(index==1);
+                }else{
+                    try{history.checkReady();startActivity(new Intent(this,MainActivity.class));}
+                    catch(IOException e){error(e.getMessage());}
+                }
             })
             .setNegativeButton("Cancel",null).show());
         body.addView(brand);
@@ -709,6 +725,201 @@ public final class SimpleRenameActivity extends Activity {
         });
     }
 
+
+    private Path cleanupLogDir(){return getFilesDir().toPath().resolve("cleanup-history");}
+    private void maintenanceFrame(String heading,int page){
+        previewing=false;historyPage=0;maintenancePage=page;++revision;
+        rootView=vertical();rootView.setBackgroundColor(BG);displayRoot(dp(16),dp(10),dp(16),dp(12));
+        LinearLayout bar=horizontal();Button back=button("Back",false);
+        bar.addView(back);back.setOnClickListener(v->{if(!busy)onBackPressed();});
+        TextView title=label(heading,22,FG,true);title.setPadding(dp(10),0,0,0);
+        bar.addView(title,new LinearLayout.LayoutParams(0,-2,1));rootView.addView(bar,spacing(0,dp(14)));
+    }
+    private void showMaintenanceEditor(boolean duplicates){
+        duplicateTool=duplicates;
+        maintenanceFrame(duplicates?"Find duplicate files":"Find empty folders",1);
+        rootView.addView(label("PARENT FOLDER",12,MUTED,true));
+        LinearLayout folder=card();
+        TextView selected=label(maintenanceParent.getAbsolutePath(),14,FG,false);selected.setTextIsSelectable(true);
+        folder.addView(selected);Button choose=button("Choose parent folder",false);folder.addView(choose,spacing(dp(8),0));
+        choose.setOnClickListener(v->browseFolders(maintenanceParent,p->{
+            maintenanceParent=p;
+            getPreferences(MODE_PRIVATE).edit().putString("maintenance_parent",p.getAbsolutePath()).apply();
+            selected.setText(p.getAbsolutePath());
+        }));
+        rootView.addView(folder,spacing(dp(8),dp(16)));
+        rootView.addView(label(duplicates?
+            "Search the selected folder and every subfolder for identical contents, regardless of filename or extension. Same-size files are compared locally with SHA-256. Nothing is deleted.":
+            "Find empty subfolders at any depth, including folders that will become empty after their empty children are removed. The selected parent stays. Files, links, protected folders, and unreadable folders are preserved.",14,MUTED,false));
+        rootView.addView(new View(this),new LinearLayout.LayoutParams(1,0,1));
+        if(!duplicates){
+            Button logs=button("Cleanup history",false);logs.setOnClickListener(v->showCleanupHistory());
+            rootView.addView(logs,spacing(0,dp(8)));
+        }
+        Button scan=button(duplicates?"Find duplicates":"Preview empty folders",true);
+        rootView.addView(scan,new LinearLayout.LayoutParams(-1,dp(52)));
+        scan.setOnClickListener(v->beginMaintenance());
+    }
+    private boolean allowedMaintenanceRoot(Path root){
+        for(Path volume:storagePaths())if(root.startsWith(volume.toAbsolutePath().normalize()))return true;
+        return false;
+    }
+    private MaintenanceCore.Progress maintenanceProgress(TextView message){
+        final long[] last={0};
+        return update->{long now=android.os.SystemClock.elapsedRealtime();
+            if(now-last[0]>=100){last[0]=now;main.post(()->message.setText(update));}
+        };
+    }
+    private void beginMaintenance(){
+        if(busy)return;
+        if(!hasFileAccess()){requestAccess();return;}
+        final Path parent=maintenanceParent.toPath().toAbsolutePath().normalize();
+        if(!allowedMaintenanceRoot(parent)){error("Choose a folder within an accessible storage volume.");return;}
+        final boolean duplicates=duplicateTool;
+        busy=true;cancelScan.set(false);
+        TextView message=label("Scanning folders…",14,FG,false);message.setPadding(dp(20),dp(20),dp(20),dp(20));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(duplicates?"Finding duplicates":"Finding empty folders")
+            .setView(message).setNegativeButton("Cancel",(d,w)->cancelScan.set(true)).create();
+        dialog.setCanceledOnTouchOutside(false);dialog.setOnCancelListener(d->cancelScan.set(true));dialog.show();
+        worker.execute(()->{
+            try{
+                if(duplicates){
+                    MaintenanceCore.DuplicateResult result=MaintenanceCore.findDuplicates(parent,cancelScan,maintenanceProgress(message));
+                    main.post(()->{busy=false;dialog.dismiss();if(!cancelScan.get())showDuplicateResults(result);});
+                }else{
+                    MaintenanceCore.EmptyResult result=MaintenanceCore.findEmpty(parent,cancelScan,maintenanceProgress(message));
+                    main.post(()->{busy=false;dialog.dismiss();if(!cancelScan.get())showEmptyPreview(result);});
+                }
+            }catch(Exception ex){main.post(()->{busy=false;dialog.dismiss();
+                if(!cancelScan.get())error("Scan failed: "+ex.getMessage());});}
+        });
+    }
+    private void showWarnings(List<String> warnings){
+        if(warnings.isEmpty())return;
+        Button details=button(warnings.size()+" scan warning(s) — view",false);
+        details.setTextColor(DANGER);
+        details.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Scan warnings")
+            .setItems(warnings.toArray(new String[0]),null).setPositiveButton("OK",null).show());
+        rootView.addView(details,spacing(dp(6),dp(6)));
+    }
+    private void showEmptyPreview(MaintenanceCore.EmptyResult result){
+        maintenanceFrame("Review empty folders",2);
+        TextView count=label("",14,FG,true);rootView.addView(count);
+        rootView.addView(label("Parent (kept): "+result.root+"\nOnly empty directories will be removed, deepest first.",12,MUTED,false),spacing(dp(5),dp(7)));
+        showWarnings(result.warnings);
+        LinearLayout controls=horizontal();Button all=button("Select all",false),none=button("Select none",false);
+        controls.addView(all,new LinearLayout.LayoutParams(0,-2,1));controls.addView(none,new LinearLayout.LayoutParams(0,-2,1));
+        if(!result.folders.isEmpty())rootView.addView(controls,spacing(0,dp(7)));
+        ListView list=new ListView(this);list.setDivider(null);list.setDividerHeight(dp(6));list.setFastScrollEnabled(true);
+        Button delete=button("Delete selected",true);
+        Runnable refresh=()->{
+            int selectedCount=0;for(MaintenanceCore.Folder f:result.folders)if(f.selected)selectedCount++;
+            count.setText(result.folders.size()+" empty subfolder(s) · "+selectedCount+" selected");
+            delete.setEnabled(selectedCount>0);delete.setAlpha(selectedCount>0?1f:0.45f);
+        };
+        BaseAdapter adapter=new BaseAdapter(){
+            public int getCount(){return result.folders.size();}
+            public Object getItem(int i){return result.folders.get(i);}
+            public long getItemId(int i){return i;}
+            public View getView(int i,View old,ViewGroup parent){
+                MaintenanceCore.Folder f=result.folders.get(i);
+                LinearLayout row=horizontal();row.setPadding(dp(8),dp(8),dp(8),dp(8));row.setBackground(round(PANEL,BORDER,dp(9)));
+                CheckBox check=new CheckBox(SimpleRenameActivity.this);check.setChecked(f.selected);
+                check.setButtonTintList(ColorStateList.valueOf(ACCENT));row.addView(check);
+                TextView path=label(f.path.toString(),13,FG,false);row.addView(path,new LinearLayout.LayoutParams(0,-2,1));
+                check.setOnCheckedChangeListener((v,checked)->{f.selected=checked;refresh.run();});
+                path.setOnClickListener(v->check.setChecked(!check.isChecked()));
+                return row;
+            }
+        };
+        list.setAdapter(adapter);
+        rootView.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        if(result.folders.isEmpty())rootView.addView(label("No empty subfolders found.",14,MUTED,false),spacing(0,dp(10)));
+        all.setOnClickListener(v->{for(MaintenanceCore.Folder f:result.folders)f.selected=true;adapter.notifyDataSetChanged();refresh.run();});
+        none.setOnClickListener(v->{for(MaintenanceCore.Folder f:result.folders)f.selected=false;adapter.notifyDataSetChanged();refresh.run();});
+        rootView.addView(delete,new LinearLayout.LayoutParams(-1,dp(52)));refresh.run();
+        delete.setOnClickListener(v->{
+            List<MaintenanceCore.Folder> approved=new ArrayList<>();
+            for(MaintenanceCore.Folder f:result.folders)if(f.selected)approved.add(new MaintenanceCore.Folder(f.path,f.key));
+            if(approved.isEmpty())return;
+            new AlertDialog.Builder(this).setTitle("Delete "+approved.size()+" empty folder(s)?")
+                .setMessage("Only the selected directories will be checked and removed if still empty. "
+                    +"The selected parent and all files will stay. A folder that becomes nonempty or cannot be removed will be skipped. "
+                    +"Cleanup paths and outcomes are recorded separately in Cleanup history; folder deletion is not part of rename Undo.")
+                .setNegativeButton("Keep reviewing",null).setPositiveButton("Delete now",(d,w)->performCleanup(result.root,approved)).show();
+        });
+    }
+    private void performCleanup(Path parent,List<MaintenanceCore.Folder> approved){
+        if(busy)return;if(!hasFileAccess()){requestAccess();return;}
+        busy=true;TextView message=label("Checking selected folders…",14,FG,false);
+        message.setPadding(dp(20),dp(20),dp(20),dp(20));
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle("Removing empty folders").setView(message)
+            .setCancelable(false).create();progress.show();
+        worker.execute(()->{
+            try{
+                history.checkReady();
+                MaintenanceCore.CleanupResult result=MaintenanceCore.cleanup(parent,approved,cleanupLogDir(),maintenanceProgress(message));
+                main.post(()->{busy=false;progress.dismiss();showCleanupResult(result);});
+            }catch(Exception ex){main.post(()->{busy=false;progress.dismiss();showMaintenanceEditor(false);
+                error("Cleanup stopped: "+ex.getMessage()+"\nReview Cleanup history for any folders already removed.");});}
+        });
+    }
+    private void showCleanupResult(MaintenanceCore.CleanupResult result){
+        maintenanceFrame("Cleanup results",2);
+        rootView.addView(label(result.deleted+" deleted · "+result.skipped+" skipped",18,FG,true),spacing(0,dp(8)));
+        rootView.addView(label("Only empty folders were removed. All outcomes are in Cleanup history.",13,MUTED,false),spacing(0,dp(8)));
+        textRows(result.outcomes,null);
+        Button done=button("Done",true);done.setOnClickListener(v->showMaintenanceEditor(false));rootView.addView(done);
+    }
+    private void showCleanupHistory(){
+        if(busy)return;
+        maintenanceFrame("Cleanup history",3);busy=true;
+        rootView.addView(label("Loading cleanup logs…",14,MUTED,false));
+        worker.execute(()->{
+            try{
+                List<MaintenanceCore.CleanupRecord> all=MaintenanceCore.cleanupHistory(cleanupLogDir());
+                main.post(()->{
+                    busy=false;maintenanceFrame("Cleanup history",3);
+                    List<String> rows=new ArrayList<>();
+                    for(MaintenanceCore.CleanupRecord r:all)rows.add(date(r.time)+"\n"+r.root+"\n"
+                        +r.deleted+" deleted · "+r.skipped+" skipped"+(r.complete?"":" · interrupted"));
+                    if(rows.isEmpty())rootView.addView(label("No empty-folder cleanups recorded yet.",14,MUTED,false));
+                    textRows(rows,i->showCleanupRecord(all.get(i)));
+                });
+            }catch(Exception e){main.post(()->{busy=false;error("Cannot read cleanup logs: "+e.getMessage());});}
+        });
+    }
+    private void showCleanupRecord(MaintenanceCore.CleanupRecord r){
+        maintenanceFrame("Cleanup details",4);
+        rootView.addView(label(date(r.time)+"\n"+r.root+"\n"+r.deleted+" deleted · "+r.skipped+" skipped"
+            +(r.complete?"":" · "+r.unknown+" unconfirmed"),14,FG,true),spacing(0,dp(7)));
+        textRows(r.outcomes,null);
+    }
+    private String humanBytes(long n){
+        if(n<1024)return n+" B";
+        double size=n;String[] units={"B","KB","MB","GB","TB"};int i=0;
+        while(size>=1024&&i<units.length-1){size/=1024;i++;}
+        return String.format(Locale.ROOT,"%.1f %s",size,units[i]);
+    }
+    private void showDuplicateResults(MaintenanceCore.DuplicateResult result){
+        maintenanceFrame("Duplicate files",2);
+        rootView.addView(label(result.groups.size()+" duplicate group(s) · "+result.copies()+" files",18,FG,true),spacing(0,dp(7)));
+        rootView.addView(label(result.filesChecked+" files checked · "+result.filesHashed+" contents compared\nSHA-256 matches, regardless of filename. Tap a file to copy its full path. Nothing was deleted.",13,MUTED,false),spacing(0,dp(7)));
+        showWarnings(result.warnings);
+        List<String> rows=new ArrayList<>();List<Path> paths=new ArrayList<>();int group=0;
+        for(MaintenanceCore.DuplicateGroup g:result.groups){
+            rows.add("GROUP "+(++group)+" · "+g.paths.size()+" identical files · "+humanBytes(g.size)+" each");paths.add(null);
+            for(Path p:g.paths){rows.add(p.toString());paths.add(p);}
+        }
+        if(rows.isEmpty())rootView.addView(label("No duplicate files found.",14,MUTED,false),spacing(dp(7),0));
+        textRows(rows,i->{
+            Path path=paths.get(i);if(path==null)return;
+            android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            if(clipboard!=null){clipboard.setPrimaryClip(android.content.ClipData.newPlainText("File path",path.toString()));toast("File path copied.");}
+        });
+        Button done=button("Done",true);done.setOnClickListener(v->showMaintenanceEditor(true));rootView.addView(done);
+    }
+
     private boolean hasFileAccess() {
         return Build.VERSION.SDK_INT<30 || Environment.isExternalStorageManager();
     }
@@ -716,7 +927,7 @@ public final class SimpleRenameActivity extends Activity {
         if(hasFileAccess()){toast("File access is enabled.");return;}
         new AlertDialog.Builder(this).setTitle("Allow file management")
             .setMessage("PathShift needs Android's All files access permission to rename "
-                +"files within the folder you choose. It does not read file contents.")
+                +"files within the folder you choose. Renaming and folder cleanup use paths and metadata only; the duplicate finder reads candidate files locally to compare their contents.")
             .setNegativeButton("Not now",null)
             .setPositiveButton("Open settings",(d,w)->{
                 try {startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
