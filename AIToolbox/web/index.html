@@ -115,6 +115,7 @@ function estimateChatCharge(model,usage){
   return creditNumber(value)?value:undefined
 }
 function chargeInfo(job){
+  if(job.provider==="OpenAI"||job.response?.provider==="OpenAI")return {kind:"openai",amount:null};
   if(creditNumber(job.credit)&&(!["PROCESSING","SUBMITTING","UNKNOWN"].includes(job.status)||job.creditFinal===true))return {kind:"reported",amount:job.credit};
   if(job.status==="SUCCESS"&&creditNumber(job.creditEstimate))return {kind:"estimated",amount:job.creditEstimate};
   return {kind:["PROCESSING","SUBMITTING"].includes(job.status)?"pending":"unknown",amount:null}
@@ -136,13 +137,13 @@ function walletSummary(){
   const entries=Object.values(credits.entries), sums={reported:0,estimated:0,unknown:0,pending:0};
   for(const e of entries){
     if(e.kind==="reported"||e.kind==="estimated"){if(creditNumber(e.amount))sums[e.kind]+=e.amount;else sums.unknown++}
-    else if(e.kind==="pending")sums.pending++;else sums.unknown++
+    else if(e.kind==="pending")sums.pending++;else if(e.kind!=="openai")sums.unknown++
   }
   const amount=credits.baseline.amount-sums.reported-sums.estimated;
   return {...sums,amount:Math.max(0,amount),complete:!credits.baseline.overflow&&!sums.unknown&&!sums.pending&&Number.isFinite(amount)&&amount>=0}
 }
 function creditLabel(info){
-  return info.kind==="reported"?creditFmt(info.amount)+" credits reported":
+  return info.kind==="openai"?"OpenAI API usage":info.kind==="reported"?creditFmt(info.amount)+" credits reported":
     info.kind==="estimated"?"~"+creditFmt(info.amount)+" credits estimated":
     info.kind==="pending"?"Charge pending":"Charge not reported"
 }
@@ -477,6 +478,7 @@ function renderResult(job,target){
   if(job.model)target.append(el("p",{class:"hint",text:job.model}));
   const charge=chargeInfo(job);
   target.append(el("p",{class:"metric",text:"This request: "+creditLabel(charge)}));
+  if(charge.kind==="openai")target.append(el("p",{class:"hint",text:"OpenAI API usage is tracked in Project Manager."}));
   if(charge.kind==="estimated")target.append(el("p",{class:"hint",text:"Calculated from your saved token rates; not a billed amount."}));
   if(charge.kind==="unknown"&&job.usage)target.append(el("p",{class:"hint",text:"Compatible chat reports tokens, not credits. Optional model rates are in Credits."}));
   if(creditNumber(job.usedCredit)&&creditNumber(job.creditLimit))target.append(el("p",{class:"metric",text:"Reported member allowance remaining: "+creditFmt(Math.max(0,job.creditLimit-job.usedCredit))+" (not wallet balance)"}));
@@ -766,7 +768,7 @@ function renderChat(){
       const reason=choice.finish_reason,refusal=choice.message?.refusal;
       const output=typeof answer==="string"?answer:answer?JSON.stringify(answer,null,2):refusal||"";
       const actualModel=body.model==="routing-auto"?(raw.model||"Automatic"):j.model;
-      jobUpdate(j,{model:actualModel,status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,creditEstimate:raw.provider==="OpenAI"?null:estimateChatCharge(actualModel,raw.usage),error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
+      jobUpdate(j,{model:actualModel,provider:raw.provider,status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,creditEstimate:raw.provider==="OpenAI"?null:estimateChatCharge(actualModel,raw.usage),error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
       if(output&&!refusal){state.chat.push({role:"user",content:text},{role:"assistant",model:raw.provider?raw.provider+" · "+actualModel:actualModel,content:output});prompt.value="";save("toolbox.chatdraft","");drawChat()}
       status.className="hint";status.textContent=j.error||(raw.provider?"Complete · "+raw.provider+" · "+actualModel:"Complete");
       out.replaceChildren();renderResult(j,out);if(settings.autosave&&output)await saveText(output,"chat-"+Date.now()+".txt")

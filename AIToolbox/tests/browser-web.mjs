@@ -24,7 +24,7 @@ try{
   if(b.op==="check")return route.fulfill({status:200,headers:cors,json:{ok:true}});
   if(b.op==="upload"){assert.equal(Buffer.from(b.args.data,"base64").toString(),"fixture");return route.fulfill({status:200,headers:cors,json:{asset:{key:"images/test.png",mimetype:"image/png"}}});}
   if(b.op==="request"&&b.args.path==="/openai/v1/models")return route.fulfill({status:200,headers:cors,json:{data:[{id:"gpt-4.1-mini"},{id:"gpt-6.2-sol"}]}});
-  if(b.op==="request"&&b.args.path==="/openai/v1/chat/completions")return route.fulfill({status:200,headers:cors,json:{choices:[{message:{content:"Fixture reply"},finish_reason:"stop"}],usage:{prompt_tokens:4,completion_tokens:2}}});
+  if(b.op==="request"&&b.args.path==="/openai/v1/chat/completions")return route.fulfill({status:200,headers:cors,json:{...(b.args.body.model==="routing-auto"?{provider:"OpenAI",model:"gpt-6-luna"}:{}),choices:[{message:{content:"Fixture reply"},finish_reason:"stop"}],usage:{prompt_tokens:4,completion_tokens:2}}});
   if(b.op==="request"&&b.args.path==="/api/features")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"PROCESSING",metadata:{credit:999},teamUser:{creditLimit:150000000,usedCredit:1200000,updatedAt:"2026-11-30T12:00:00Z"}}}});
   if(b.op==="request"&&b.args.path==="/api/results/fixture-id")return route.fulfill({status:200,headers:cors,json:{aiRecord:{uuid:"fixture-id",status:"SUCCESS",metadata:{credit:84},temporaryUrl:"https://storage.1min.ai/images/result.png?X-Amz-Signature=fixture",aiRecordDetail:{resultObject:["images/result.png"]}}}});
   if(b.op==="download")return route.fulfill({status:200,headers:{...cors,"Content-Type":"image/png","X-Toolbox-Binary":"1","Content-Disposition":"attachment; filename=fixture.png"},body:Buffer.from("fixture-image")});
@@ -87,6 +87,14 @@ try{
  await page.evaluate(()=>go("settings"));
  assert.match(await page.locator("#main").innerText(),/3 MiB/);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false);
+ await page.evaluate(()=>activate("chat"));
+ await page.locator('#main select').first().selectOption('routing-auto');
+ await page.getByPlaceholder('Ask anything…').fill('Test automatic budget routing');
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.getByText('Complete · OpenAI · gpt-6-luna',{exact:true}).waitFor();
+ const automatic=await page.evaluate(()=>({kind:chargeInfo(jobs[0]).kind,unknown:walletSummary().unknown}));
+ assert.deepEqual(automatic,{kind:"openai",unknown:2});
+ assert.ok(calls.some(b=>b.args?.body?.model==="routing-auto"));
  assert.deepEqual(errors,[]);
  console.log("Browser regression passed: connection, session storage, live-list mock, chat, upload, asynchronous job, download, tool screens, mobile layout; exact charge, zero charge, pending reservation, missing metadata, stale/recovered record, no double count, estimates, unknown charge and reload persistence.");
  console.log("No paid requests were made.");
