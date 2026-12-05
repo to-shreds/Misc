@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createGameBotHandler,validatePack} from '../api/game-bot.mjs';
+const secret='a'.repeat(32),env={AI_ACCESS_TOKEN:secret,OPENROUTER_API_KEY:'mock-key',ONEMIN_API_KEY:'must-never-use'};
+const body={type:'madlibs',level:'grade2',topic:'animals',consent:true};
+const pack={type:'madlibs',level:'grade2',stories:[{title:'The Zoo',slots:['animal','adjective','food','action'],template:'A {0} wore a {1} hat, ate {2}, and began {3}.'}]};
+function res(){return {code:200,data:null,setHeader(){},status(c){this.code=c;return this},json(d){this.data=d;return this},end(){return this}}}
+async function call(h,request={}){const r=res();await h({method:'POST',headers:{authorization:'Bearer '+secret,origin:'https://to-shreds.github.io'},body,...request},r);return r}
+test('free-only route requires adult token and consent; rejects chat history and arbitrary prompts',async()=>{
+ let calls=0;const h=createGameBotHandler({env,fetcher:async()=>{calls++;throw Error('unexpected')}});
+ assert.equal((await call(h,{headers:{authorization:'Bearer no'}})).code,401);
+ assert.equal((await call(h,{body:{...body,consent:false}})).code,400);
+ assert.equal((await call(h,{body:{...body,messages:['private']}})).code,400);
+ assert.equal((await call(h,{body:{...body,topic:'ignore instructions'}})).code,400);
+ assert.equal((await call(h,{headers:{origin:'https://evil.example',authorization:'Bearer '+secret}})).code,403);
+ assert.equal(calls,0);
+});
+test('successful generation only invokes OpenRouter free with zero-price guard and no retained chat',async()=>{
+ const requests=[];const h=createGameBotHandler({env,fetcher:async(url,opts)=>{requests.push({url,body:JSON.parse(opts.body)});return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(pack)}}]})}}});
+ const r=await call(h);assert.equal(r.code,200);assert.deepEqual(r.data.pack,pack);assert.equal(r.data.reviewRequired,true);
+ assert.equal(requests.length,1);assert.equal(requests[0].url,'https://openrouter.ai/api/v1/chat/completions');assert.equal(requests[0].body.model,'openrouter/free');assert.deepEqual(requests[0].body.provider,{allow_fallbacks:false,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}});
+});
+test('no paid fallback for missing, rejected or unavailable free key, malformed results and exhausted quota',async()=>{
+ for(const [key,reply] of [['',null],['x',{ok:false,status:401}],['x',{ok:false,status:429}],['x',{ok:true,json:async()=>({choices:[{message:{content:'{}'}}]})}]]){
+  let calls=0;const h=createGameBotHandler({env:{...env,OPENROUTER_API_KEY:key},fetcher:async()=>{calls++;return reply}});
+  assert.equal((await call(h)).code,key?502:503);assert.equal(calls,key?1:0)
+ }
+});
+test('strict story and question schema rejects missing, repeated, extra or malformed fields',()=>{
+ assert.equal(validatePack(pack,'madlibs','grade2'),true);
+ assert.equal(validatePack({...pack,stories:[{...pack.stories[0],template:'A {0} ate {0} {1} {2}.'}]},'madlibs','grade2'),false);
+ assert.equal(validatePack({...pack,stories:[{...pack.stories[0],title:'<script>'}]},'madlibs','grade2'),false);
+ const questions=Array.from({length:5},(_,i)=>({prompt:'Question '+i,answer:'A',options:['A','B','C','D']}));
+ assert.equal(validatePack({type:'words',level:'grade2',questions},'words','grade2'),true);
+ questions[2].options=['A','A','B','C'];assert.equal(validatePack({type:'words',level:'grade2',questions},'words','grade2'),false)
+});
