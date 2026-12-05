@@ -72,3 +72,23 @@ test('Retro recommendations fall back on invented IDs and return only catalog en
  const rejected=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+env.AI_ACCESS_TOKEN},body:{...body,consent:false}},rejected);
  assert.equal(rejected.statusCode,400);assert.equal(calls.length,2);
 });
+
+test('configured live policy picks OpenAI for media and validates its output', async () => {
+ const calls=[];
+ const handler=createHandler({env:{AI_ACCESS_TOKEN:'fixture-auth-token-abcdefghijklmnopqrstuvwxyz',ONEMIN_API_KEY:'one',ROUTING_SERVICE_TOKEN:'routing-fixture'},
+  fetcher:async(url,options)=>{
+   assert.match(url,/pongbot-drill-generator\.vercel\.app\/api\/routing$/);
+   const body=JSON.parse(options.body);calls.push(body.action);
+   assert.equal(body.feature,'media');
+   if(body.action==='policy')return Response.json({order:['openai','1min'],revision:2});
+   if(body.action==='openai')return Response.json({text:'{"settings":{"outKind":"gif"},"summary":"GIF"}',model:'gpt-6-luna',usage:{total_tokens:44}});
+   assert.equal(body.attempts[0].provider,'openai');
+   return Response.json({ok:true});
+  }});
+ const res={setHeader(){},status(n){this.code=n;return this},json(body){this.body=body;return this}};
+ await handler({method:'POST',headers:{authorization:'Bearer fixture-auth-token-abcdefghijklmnopqrstuvwxyz'},body:{task:'media',instruction:'GIF'}},res);
+ assert.equal(res.code,200);
+ assert.equal(res.body.provider,'OpenAI');
+ assert.equal(res.body.result.settings.outKind,'gif');
+ assert.deepEqual(calls,['policy','openai','report']);
+});

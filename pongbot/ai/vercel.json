@@ -5,6 +5,9 @@
     },
     "api/toolbox.mjs": {
       "maxDuration": 150
+    },
+    "api/routing.mjs": {
+      "maxDuration": 45
     }
   }
 }

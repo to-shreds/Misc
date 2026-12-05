@@ -1,4 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
+import { RoutingError, safeRoute } from "../lib/routing.mjs";
+import { productionRouting } from "../lib/routing-store.mjs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -57,6 +59,46 @@ function redact(raw,key,access){
   return [key,access].filter(Boolean).reduce((s,k)=>s.split(k).join("[redacted]"),String(raw));
 }
 function fileName(s){return String(s||"output").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/^\.+/,"").slice(0,120)||"output"}
+async function automaticChat(body,key,res){
+  const maxTokens=body.max_completion_tokens;
+  if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>8192||body.messages.length>80||
+    !body.messages.every(m=>OBJ(m)&&["system","developer","user","assistant"].includes(m.role)&&typeof m.content==="string")){
+    return res.status(400).json({error:"Automatic chat supports text, up to 80 messages and 8192 completion tokens."});
+  }
+  const messages=body.messages.map(({role,content})=>({role,content}));
+  let routing,route=safeRoute("toolbox-text");
+  try{routing=productionRouting();route=await routing.policy("toolbox-text");}
+  catch{if(process.env.VERCEL_ENV==="production" && process.env.BLOB_READ_WRITE_TOKEN)return res.status(503).json({error:"Routing settings are temporarily unavailable."});}
+  const attempts=[];
+  for(const provider of route.order){
+    try{
+      if(provider==="openai"){
+        const result=await routing.openAI("toolbox-text",{messages,maxTokens});
+        return res.status(200).json({provider:"OpenAI",model:result.model,usage:result.usage,
+          choices:[{index:0,finish_reason:result.truncated?"length":"stop",message:{role:"assistant",content:result.text}}]});
+      }
+      const r=await fetch(API+"/openai/v1/chat/completions",{method:"POST",redirect:"error",
+        signal:AbortSignal.timeout(30_000),headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
+        body:JSON.stringify({model:"gpt-4.1-mini",messages,max_completion_tokens:maxTokens,stream:false,store:false})});
+      const result=JSON.parse(await boundedText(r,MAX_JSON));
+      const refused=result?.choices?.[0]?.message?.refusal||result?.choices?.[0]?.finish_reason==="content_filter"||
+        /content_filter|content_policy|refusal/i.test(String(result?.error?.code??""));
+      attempts.push({provider,model:"gpt-4.1-mini",outcome:refused?"refused":r.ok&&result?.choices?.length?"success":"provider_unavailable"});
+      if(refused)throw new RoutingError("refused",422);
+      if(r.ok&&result?.choices?.length){
+        if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
+        return res.status(200).json({...result,provider:"1min.AI"});
+      }
+    }catch(error){
+      if(error instanceof RoutingError&&error.code==="refused"){
+        if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
+        return res.status(422).json({error:"The provider declined the request."});
+      }
+    }
+  }
+  if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
+  return res.status(503).json({error:route.order.length?"Automatic chat providers are unavailable.":"Automatic text chat is paused."});
+}
 function mediaType(r){
   const t=(r.headers.get("content-type")||"application/octet-stream").split(";")[0].trim().toLowerCase();
   return /^(image|audio|video)\/[a-z0-9.+-]+$/.test(t)||["application/pdf","application/zip","application/octet-stream","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.presentationml.presentation","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(t)?t:null;
@@ -117,7 +159,9 @@ export default async function handler(req,res){
   try{
     if(op==="check")return res.status(200).json({ok:true,version:VERSION});
     if(op==="request"){
-      const q=requestSpec(args);url=API+q.path;kind="provider";
+      const q=requestSpec(args);
+      if(q.path==="/openai/v1/chat/completions"&&q.body?.model==="routing-auto")return await automaticChat(q.body,key,res);
+      url=API+q.path;kind="provider";
       init={method:q.method,headers:{Accept:"application/json, audio/*, image/*, video/*, application/octet-stream",...(q.compat?{Authorization:"Bearer "+key}:{"API-KEY":key})}};
       if(q.body){init.headers["Content-Type"]="application/json";init.body=JSON.stringify(q.body)}
     }else if(op==="upload"){url=API+"/api/assets";kind="provider";init={method:"POST",headers:{"API-KEY":key},body:uploadForm(args)}}

@@ -700,8 +700,12 @@ function renderFeature(spec){
   form.append(el("div",{class:"actions"},[run,remember]),status);main.append(form,out)
 }
 function chatPayload(model,messages,options){
-  const max=Math.min(model==="gpt-4o"?16384:32768,Math.max(1,Number(options.maxTokens)||4096));
+  const max=Math.min(model==="routing-auto"?8192:model==="gpt-4o"?16384:32768,Math.max(1,Math.floor(Number(options.maxTokens)||4096)));
   const body={model,messages,stream:false,max_completion_tokens:max};
+  if(model==="routing-auto"){
+    if(messages.length>80||JSON.stringify(messages).length>100000)throw new Error("This conversation exceeds the automatic chat limit. Start a new chat or select a 1min.AI model.");
+    return body;
+  }
   if(isReasoning(model)&&options.effort&&allEfforts(model).includes(options.effort))body.reasoning_effort=options.effort;
   if(sampling(model)){
     for(const k of ["temperature","top_p","frequency_penalty","presence_penalty"]){
@@ -716,9 +720,10 @@ function chatPayload(model,messages,options){
 }
 function renderChat(){
   const main=$("#main"),spec=byId.chat;main.replaceChildren(heading(spec));
-  const options=load("toolbox.chatopts",{});let model=options.model||settings.model;
-  const choices=modelOptions();if(!choices.includes(model))model=choices[0];
-  const [modelBox,modelSel]=select("Model",choices,model,null,models.length?"Live catalog ("+models.length+" models)":"Documented catalog. Refresh in Settings for live availability.");
+  const options=load("toolbox.chatopts",{});let model=options.model||(webMode?"routing-auto":settings.model);
+  const choices=modelOptions();if(model!=="routing-auto"&&!choices.includes(model)||!webMode&&model==="routing-auto")model=choices[0];
+  const list=webMode?[["routing-auto","Automatic (dashboard policy)"],...choices]:choices;
+  const [modelBox,modelSel]=select("Model",list,model,null,webMode?"Automatic uses the dashboard policy. Individual models use your 1min.AI catalog.":"Select a compatible 1min.AI model.");
   const advanced=el("details",{},[el("summary",{text:"Model settings"})]);
   const form=panel(modelBox),controls=el("div",{class:"formgrid"}),history=el("div"),out=el("div"),status=el("p",{class:"hint"});
   let getOptions;
@@ -730,7 +735,7 @@ function renderChat(){
   function modelSettings(){
     model=modelSel.value;
     const [systemBox,system]=field("System instructions","textarea",options.system??settings.system,{rows:3});
-    const [maxBox,max]=field("Maximum completion tokens","number",options.maxTokens??settings.maxTokens,{min:1,max:model==="gpt-4o"?16384:32768,step:1,hint:"Includes reasoning tokens. Higher limits can reserve more credits."});
+    const [maxBox,max]=field("Maximum completion tokens","number",options.maxTokens??settings.maxTokens,{min:1,max:model==="routing-auto"?8192:model==="gpt-4o"?16384:32768,step:1,hint:"Includes reasoning tokens. Higher limits can reserve more credits."});
     const [effortBox,effort]=select("Reasoning effort",allEfforts(model).map(x=>[x,x||"Provider default"]),options.effort??settings.effort,null,"Exact supported values vary by model. Unsupported values are rejected by 1min.AI.");
     const [tempBox,temp]=field("Temperature","number",options.temperature??settings.temperature,{min:0,max:2,step:.05,placeholder:"Provider default"});
     const [topBox,top]=field("Top P","number",options.top_p??settings.top_p,{min:0,max:1,step:.05,placeholder:"Provider default"});
@@ -741,12 +746,13 @@ function renderChat(){
     const [formatBox,format]=select("Response format",formats,options.format||"");
     const [schemaBox,schema]=field("JSON schema","textarea",options.schema||'{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}',{rows:5});
     schemaBox.hidden=format.value!=="json_schema";format.addEventListener("change",()=>schemaBox.hidden=format.value!=="json_schema");
-    controls.replaceChildren(systemBox,maxBox,...(isReasoning(model)?[effortBox]:[note("Reasoning effort is not user-adjustable for this model.")]),...(sampling(model)?[tempBox,topBox,...(noPenalties(model)?[]:[freqBox,presBox,...(model==="mistral-large-4"?[]:[stopBox])])]:[note("Sampling controls are omitted for this model.")]),formatBox,schemaBox);
+    if(model==="routing-auto")controls.replaceChildren(systemBox,maxBox,note("The dashboard controls the provider and model for automatic chat."));
+    else controls.replaceChildren(systemBox,maxBox,...(isReasoning(model)?[effortBox]:[note("Reasoning effort is not user-adjustable for this model.")]),...(sampling(model)?[tempBox,topBox,...(noPenalties(model)?[]:[freqBox,presBox,...(model==="mistral-large-4"?[]:[stopBox])])]:[note("Sampling controls are omitted for this model.")]),formatBox,schemaBox);
     getOptions=()=>({model,system:system.value,maxTokens:max.value,effort:effort.value,temperature:temp.value,top_p:top.value,frequency_penalty:freq.value,presence_penalty:pres.value,stop:stop.value,format:format.value,schema:schema.value});
     controls.addEventListener("change",()=>save("toolbox.chatopts",getOptions()),{once:true})
   }
   modelSel.addEventListener("change",()=>{Object.assign(options,getOptions(),{model:modelSel.value});save("toolbox.chatopts",options);modelSettings()});modelSettings();
-  advanced.append(controls,button("Save as chat defaults",()=>{const v=getOptions();save("toolbox.chatopts",v);for(const k of ["model","system","maxTokens","effort","temperature","top_p"])changeSetting(k,v[k]);status.textContent="Chat defaults saved."},"small"),button("API documentation",()=>docs(CHAT_DOC),"small"));
+  advanced.append(controls,button("Save as chat defaults",()=>{const v=getOptions();save("toolbox.chatopts",v);for(const k of ["model","system","maxTokens","effort","temperature","top_p"])if(k!=="model"||v.model!=="routing-auto")changeSetting(k,v[k]);status.textContent="Chat defaults saved."},"small"),button("API documentation",()=>docs(CHAT_DOC),"small"));
   form.append(advanced);
   const send=button("Send",async()=>{
     if(state.busy){status.textContent="Another request is running.";return}const text=prompt.value.trim();if(!text){status.textContent="Enter a message.";return}
@@ -759,9 +765,10 @@ function renderChat(){
       if(!choice)throw new Error("No completion choice returned.");
       const reason=choice.finish_reason,refusal=choice.message?.refusal;
       const output=typeof answer==="string"?answer:answer?JSON.stringify(answer,null,2):refusal||"";
-      jobUpdate(j,{status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,creditEstimate:estimateChatCharge(j.model,raw.usage),error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
-      if(output&&!refusal){state.chat.push({role:"user",content:text},{role:"assistant",model:modelSel.value,content:output});prompt.value="";save("toolbox.chatdraft","");drawChat()}
-      status.className="hint";status.textContent=j.error||"Complete";
+      const actualModel=body.model==="routing-auto"?(raw.model||"Automatic"):j.model;
+      jobUpdate(j,{model:actualModel,status:"SUCCESS",response:raw,output,reasoning:choice.message?.reasoning_content,usage:raw.usage,creditEstimate:raw.provider==="OpenAI"?null:estimateChatCharge(actualModel,raw.usage),error:reason==="length"?"Output limit reached. The response may be incomplete.":refusal?"The model declined the request.":!output?"No answer returned. Increase the completion token allowance.":undefined});
+      if(output&&!refusal){state.chat.push({role:"user",content:text},{role:"assistant",model:raw.provider?raw.provider+" · "+actualModel:actualModel,content:output});prompt.value="";save("toolbox.chatdraft","");drawChat()}
+      status.className="hint";status.textContent=j.error||(raw.provider?"Complete · "+raw.provider+" · "+actualModel:"Complete");
       out.replaceChildren();renderResult(j,out);if(settings.autosave&&output)await saveText(output,"chat-"+Date.now()+".txt")
     }catch(e){if(j.status==="SUCCESS")status.textContent="Answer received; save failed: "+e.message;else{jobUpdate(j,{status:"UNKNOWN",error:e.message});status.textContent=e.message+" • Not automatically retried."}status.className="error";renderResult(j,out)}
     finally{send.disabled=false;state.busy=false}

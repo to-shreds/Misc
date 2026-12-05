@@ -1,0 +1,95 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { makeRouting, buildPaidRequest } from "../lib/routing.mjs";
+import { createRoutingHandler } from "../api/routing.mjs";
+import { memoryStore } from "./storage-fixture.mjs";
+
+const at = Date.parse("2026-12-05T20:00:00Z");
+const env = { VERCEL_ENV: "production", OPENAI_API_KEY: "fixture-key", ROUTING_ADMIN_TOKEN: "a".repeat(64),
+  ROUTING_SHARED_TOKEN: "s".repeat(64), ROUTING_TORBOX_TOKEN: "t".repeat(64) };
+const input = { messages: [{role:"user",content:"Make a tiny test."}], maxTokens: 200 };
+const grant = (revision, capCents = 10_000, until = "2026-12-31") => ({revision,grant:{confirmed:true,capCents,until}});
+const success = () => Response.json({status:"completed",usage:{input_tokens:20,output_tokens:20},
+  output:[{type:"message",content:[{type:"output_text",text:"ok"}]}]});
+const start = (overrides={}) => makeRouting({store:memoryStore(), env, now:()=>at, fetcher:success, ...overrides});
+async function call(backend, action, key, args={}) {
+  const res={headers:{},setHeader(k,v){this.headers[k]=v},status(n){this.code=n;return this},json(v){this.value=v;return this}};
+  await backend({method:"POST",headers:{authorization:"Bearer "+key},body:{action,...args}},res);
+  return res;
+}
+
+test("routing changes are versioned and can roll back without changing spending",async()=>{
+  const r=start();
+  assert.deepEqual((await r.policy("media")).order,["openrouter","1min"]);
+  const updated=await r.save({revision:0,feature:"media",route:{strategy:"credits-first",model:"gpt-6.2-sol"}});
+  assert.equal(updated.revision,1);
+  assert.deepEqual((await r.policy("media")).order,["1min","openai"]);
+  await assert.rejects(r.save({revision:0,feature:"media",rollback:true}),{code:"stale_policy"});
+  await r.save({revision:1,feature:"media",rollback:true});
+  assert.equal((await r.policy("media")).strategy,"free-first");
+  await assert.rejects(r.save({revision:2,feature:"torbox",route:{strategy:"openai-first",model:"gpt-6-luna"}}),{code:"invalid_route"});
+  await assert.rejects(r.save(grant(2,10001)),{code:"invalid_grant"});
+});
+
+test("OpenAI is gated by the grant, key fingerprint, pause and expiry",async()=>{
+  let now=at, calls=0;
+  const store=memoryStore(), fetcher=async()=>{calls++;return success()};
+  const r=start({store,now:()=>now,fetcher});
+  await assert.rejects(r.openAI("pongbot", input),{code:"grant_confirmation_required"});
+  await r.save(grant(0));
+  assert.equal((await r.openAI("pongbot", input)).text,"ok");
+  const spent=(await r.status()).budget.spentMicros;
+  assert.ok(spent>0);
+  const rotated=start({store,env:{...env,OPENAI_API_KEY:"rotated-fixture-key"},fetcher});
+  await assert.rejects(rotated.openAI("pongbot",input),{code:"grant_confirmation_required"});
+  await r.save({revision:1,grant:{pause:true}});
+  await assert.rejects(r.openAI("pongbot",input),{code:"grant_confirmation_required"});
+  await r.save(grant(2));
+  assert.equal((await r.status()).budget.spentMicros,spent);
+  now=Date.parse("2026-12-31T00:00:00Z");
+  await assert.rejects(r.openAI("pongbot",input),{code:"grant_confirmation_required"});
+  assert.equal(calls,1);
+});
+
+test("simultaneous invocations cannot reserve against the same remaining dollar",async()=>{
+  let release, entered;
+  const running=new Promise(resolve=>{entered=resolve});
+  const reply=new Promise(resolve=>{release=resolve});
+  const r=start({fetcher:async()=>{entered();return reply}});
+  await r.save({revision:0,feature:"pongbot",route:{strategy:"openai-first",model:"gpt-6.2-sol"}});
+  await r.save(grant(1,2));
+  const first=r.openAI("pongbot",input);
+  await running;
+  await assert.rejects(r.openAI("pongbot",input),{code:"app_budget_exhausted"});
+  assert.ok((await r.status()).budget.reservedMicros>10000);
+  release(success());
+  await first;
+  const status=await r.status();
+  assert.equal(status.budget.reservedMicros,0);
+  assert.equal(status.budget.spentMicros,240);
+});
+
+test("network failure retains the full reservation as spend and provider refusal is terminal",async()=>{
+  let failure=true;
+  const r=start({fetcher:async()=>{
+    if(failure)throw Error("connection lost");
+    return Response.json({status:"completed",output:[{type:"message",content:[{type:"refusal",refusal:"fixture"}]}]});
+  }});
+  await r.save(grant(0));
+  await assert.rejects(r.openAI("toolbox-text",input),{code:"provider_unavailable"});
+  assert.ok((await r.status()).budget.spentMicros>0);
+  failure=false;
+  await assert.rejects(r.openAI("toolbox-text",input),{code:"refused"});
+});
+
+test("service tokens can only call their feature scopes and cannot change policy",async()=>{
+  const r=start();
+  const backend=createRoutingHandler({env,getRouting:()=>r});
+  assert.equal((await call(backend,"status","invalid")).code,401);
+  assert.equal((await call(backend,"status",env.ROUTING_ADMIN_TOKEN)).code,200);
+  assert.equal((await call(backend,"policy",env.ROUTING_SHARED_TOKEN,{feature:"torbox"})).code,403);
+  assert.equal((await call(backend,"save",env.ROUTING_SHARED_TOKEN,{feature:"media"})).code,400);
+  assert.equal((await call(backend,"policy",env.ROUTING_SHARED_TOKEN,{feature:"media"})).value.strategy,"free-first");
+  assert.equal((await call(backend,"policy",env.ROUTING_TORBOX_TOKEN,{feature:"pongbot"})).code,403);
+  assert.throws(()=>buildPaidRequest({messages:[{role:"tool",content:"hidden"}],maxTokens:5},"gpt-6-luna"),{code:"incompatible_text_request"});
+});

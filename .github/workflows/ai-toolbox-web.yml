@@ -19,6 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci --prefix pongbot/ai
       - run: node --test AIToolbox/tests/web.test.mjs
       - run: npm install --prefix AIToolbox/tests --no-save --package-lock=false playwright-core@1.56.1
       - run: node AIToolbox/tests/browser-web.mjs
@@ -38,6 +39,6 @@ jobs:
           const foreign=await fetch(url,{headers:{Origin:'https://example.org'}});
           assert.equal(foreign.status,403);
           const pong=await fetch('https://pongbot-drill-generator.vercel.app/api/generate');
-          assert.equal(pong.status,200); const status=await pong.json(); assert.ok(['compact-v2','free-first-v3'].includes(status.version)); assert.equal(status.configured,true); if(status.version==='free-first-v3') assert.equal(typeof status.openrouterConfigured,'boolean');
+          assert.equal(pong.status,200); const status=await pong.json(); assert.ok(['compact-v2','free-first-v3','routing-v4'].includes(status.version)); assert.equal(status.configured,true); if(status.version==='free-first-v3') assert.equal(typeof status.openrouterConfigured,'boolean');
           console.log('Production health, rejection, preflight and existing Pongbot endpoint passed. No generation submitted.');
           JS
