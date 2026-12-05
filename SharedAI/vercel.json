@@ -6,6 +6,9 @@
     },
     "api/game-bot.mjs": {
       "maxDuration": 45
+    },
+    "api/arcade-setup.mjs": {
+      "maxDuration": 45
     }
   }
 }

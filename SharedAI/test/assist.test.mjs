@@ -92,3 +92,34 @@ test('configured live policy picks OpenAI for media and validates its output', a
  assert.equal(res.body.result.settings.outKind,'gif');
  assert.deepEqual(calls,['policy','openai','report']);
 });
+
+test('tokenless Arcade setup is free-only, consent-gated and requires a durable quota claim',async()=>{
+ const calls=[],env={OPENROUTER_API_KEY:'fixture',ONEMIN_API_KEY:'fixture',ROUTING_SERVICE_TOKEN:'routing-fixture'};
+ const origin='https://to-shreds.github.io';
+ let denied=false,invalid=false;
+ const fetcher=async(url,options)=>{
+  const body=JSON.parse(options.body);
+  calls.push({url,body});
+  if(url.includes('/api/routing')){
+   if(body.action==='claim-arcade-free')return denied?Response.json({error:'arcade_free_limit'},{status:429}):Response.json({ok:true});
+   assert.equal(body.action,'report');return Response.json({ok:true});
+  }
+  assert.match(url,/openrouter\.ai/);
+  assert.equal(body.model,'openrouter/free');assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
+  assert.equal(body.provider.zdr,true);assert.equal(body.provider.data_collection,'deny');
+  return Response.json({choices:[{message:{content:invalid?'invalid':JSON.stringify(sample)}}]});
+ };
+ const handler=createHandler({env,fetcher,arcadePublic:true});
+ const body={task:'arcade-memory',instruction:'Four players',context:'',consent:true};
+ async function send(b=body,o=origin){const res=mockRes();await handler({method:'POST',headers:{origin:o},body:b},res);return res;}
+ assert.equal((await send({...body,task:'media'})).statusCode,400);
+ assert.equal((await send({...body,consent:false})).statusCode,400);
+ assert.equal((await send(body,'https://example.com')).statusCode,403);
+ assert.equal(calls.length,0);
+ assert.equal((await send()).statusCode,200);
+ assert.deepEqual(calls.map(c=>c.body.action??'free'),['claim-arcade-free','free','report']);
+ denied=true;assert.equal((await send()).statusCode,429);assert.equal(calls.length,4);
+ denied=false;invalid=true;assert.equal((await send()).statusCode,502);
+ assert.deepEqual(calls.slice(4).map(c=>c.body.action??'free'),['claim-arcade-free','free','report']);
+ assert.equal(calls.some(c=>c.url.includes('1min.ai')||c.body.action==='openai'),false);
+});

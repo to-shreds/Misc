@@ -93,3 +93,26 @@ test("service tokens can only call their feature scopes and cannot change policy
   assert.equal((await call(backend,"policy",env.ROUTING_TORBOX_TOKEN,{feature:"pongbot"})).code,403);
   assert.throws(()=>buildPaidRequest({messages:[{role:"tool",content:"hidden"}],maxTokens:5},"gpt-6-luna"),{code:"incompatible_text_request"});
 });
+
+test('public Arcade quota is shared across tasks and instances, and respects the pause control',async()=>{
+ let timestamp=at;
+ const store=memoryStore();
+ const first=start({store,now:()=>timestamp}),second=start({store,now:()=>timestamp});
+ const outcomes=await Promise.allSettled(Array.from({length:5},(_,i)=>(i%2?first:second).claimArcadeFree(i%2?'arcade-memory':'arcade-settings')));
+ assert.equal(outcomes.filter(o=>o.status==='fulfilled').length,4);
+ assert.equal(outcomes.filter(o=>o.status==='rejected').length,1);
+ await assert.rejects(first.claimArcadeFree('media'),{code:'feature_not_allowed'});
+ timestamp+=60_001;
+ for(let n=4;n<30;n++){
+  await first.claimArcadeFree('arcade-memory');
+  if(n%4===3)timestamp+=60_001;
+ }
+ await assert.rejects(second.claimArcadeFree('arcade-settings'),{code:'arcade_free_limit'});
+ timestamp+=86_400_001;
+ await second.claimArcadeFree('arcade-settings');
+ await first.save({revision:0,feature:'arcade-memory',route:{strategy:'paused',model:'gpt-6-luna'}});
+ await assert.rejects(second.claimArcadeFree('arcade-memory'),{code:'arcade_free_disabled'});
+ const backend=createRoutingHandler({env,getRouting:()=>first});
+ assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_SHARED_TOKEN,{feature:'media'})).code,403);
+ assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_TORBOX_TOKEN,{feature:'arcade-settings'})).code,403);
+});
