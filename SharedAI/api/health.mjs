@@ -1,3 +1,4 @@
+import { FREE_RELAY } from "../free-router.mjs";
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { routingCall } from '../lib-routing.mjs';
 
@@ -12,7 +13,8 @@ export default async function handler(req,res){
   res.setHeader('X-Content-Type-Options','nosniff');
   if(req.method!=='GET')return res.status(405).json({error:'Use GET.'});
   const configured=key=>typeof process.env[key]==='string'&&process.env[key].trim().length>0;
-  const openRouter=configured('OPENROUTER_API_KEY');
+  const freeRelay=process.env.ROUTING_FREE_TOKEN;
+  const openRouter=configured('OPENROUTER_API_KEY')||!!freeRelay;
   const oneMin=configured('ONEMIN_API_KEY');
   const accessToken=configured('AI_ACCESS_TOKEN')&&process.env.AI_ACCESS_TOKEN.length>=24;
   const token=process.env.ROUTING_SERVICE_TOKEN;
@@ -26,12 +28,20 @@ export default async function handler(req,res){
         return response.status;
       }catch{return null;}
     };
+    const freeStatus=async()=>{
+      if(!freeRelay)return status('https://openrouter.ai/api/v1/key',process.env.OPENROUTER_API_KEY);
+      try{
+        const response=await fetch(FREE_RELAY,{redirect:'error',headers:{Authorization:'Bearer '+freeRelay},signal:AbortSignal.timeout(5500)});
+        if(!response.ok)return response.status;
+        return (await response.json()).status??null;
+      }catch{return null;}
+    };
     const [media,openRouterStatus,oneMinStatus]=await Promise.all([
       routingCall(token,'policy','media').catch(()=>null),
-      status('https://openrouter.ai/api/v1/key',process.env.OPENROUTER_API_KEY),
+      freeStatus(),
       status('https://api.1min.ai/openai/v1/models',process.env.ONEMIN_API_KEY),
     ]);
-    data.check={media,openRouterStatus,oneMinStatus};
+    data.check={media,openRouterStatus,oneMinStatus,openRouterSource:freeRelay?'TorBox server key':'SharedAI key'};
   }
   return res.status(200).json(data);
 }

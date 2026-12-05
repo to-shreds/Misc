@@ -1,3 +1,4 @@
+import { freeRequest } from "../free-router.mjs";
 // Dedicated free-only, adult-authorized Game Bot pack generator.
 // No chat messages, participant identifiers, custom prompts, or provider keys leave the server.
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -48,10 +49,10 @@ export function createGameBotHandler({env=process.env,fetcher=fetch,now=Date.now
   let input;try{input=typeof req.body==='string'?JSON.parse(req.body):req.body}catch{return res.status(400).json({error:'Invalid request.'})}
   if(Number(req.headers['content-length'])>2048||!exact(input,['type','level','topic','consent'])||!TYPES.includes(input.type)||!LEVELS.includes(input.level)||!TOPICS.includes(input.topic)||input.consent!==true)return res.status(400).json({error:'Select a game, level and topic, and confirm adult review.'});
   const key=env.OPENROUTER_API_KEY;
-  if(typeof key!=='string'||!key.trim())return res.status(503).json({error:'OpenRouter Free is not configured. Built-in games still work.'});
+  if(!env.ROUTING_FREE_TOKEN&&(typeof key!=='string'||!key.trim()))return res.status(503).json({error:'OpenRouter Free is not configured. Built-in games still work.'});
   const timestamp=now();while(recent.length&&recent[0]<timestamp-60000)recent.shift();if(recent.length>=5)return res.status(429).json({error:'Too many generation requests. Try again in a minute.'});recent.push(timestamp);
   try{
-   const r=await fetcher('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model:'openrouter/free',messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],max_tokens:2500,temperature:0.7,provider:{allow_fallbacks:false,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}}}),signal:AbortSignal.timeout(30000)});
+   const r=await freeRequest(env,fetcher,{model:'openrouter/free',messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],max_tokens:2500,temperature:0.7,provider:{allow_fallbacks:false,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}}},24000);
    if(!r.ok)return res.status(502).json({error:r.status===401?'OpenRouter rejected its configured key. Built-in games still work.':'OpenRouter Free is unavailable. No paid fallback was attempted.'});
    const data=await r.json(),raw=data?.choices?.[0]?.message?.content;
    if(typeof raw!=='string'||raw.length>30000)throw Error('Invalid pack');
