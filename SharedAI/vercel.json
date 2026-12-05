@@ -3,6 +3,9 @@
   "functions": {
     "api/assist.mjs": {
       "maxDuration": 75
+    },
+    "api/game-bot.mjs": {
+      "maxDuration": 45
     }
   }
 }
