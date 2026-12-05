@@ -214,6 +214,17 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
   return {
     async status() { return info((await read()).state, now()); },
     async policy(feature) { return routeFor((await read()).state, feature); },
+    async claimArcadeFree(feature) {
+      if (!['arcade-memory','arcade-settings'].includes(feature)) fail('feature_not_allowed',403);
+      return change((state, at) => {
+        if (!routeFor(state, feature).order.includes('openrouter')) fail('arcade_free_disabled',503);
+        // Shared rolling quotas across all gateway instances and both setup tasks.
+        const claims = (state.arcadeFreeClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
+        if (claims.length >= 30 || claims.filter(ts => ts > at - 60_000).length >= 4) fail('arcade_free_limit',429);
+        state.arcadeFreeClaims = [...claims, at];
+        return {ok:true};
+      });
+    },
     async save(request) {
       return change((state, at) => {
         if (request.revision !== state.revision) fail("stale_policy", 409);

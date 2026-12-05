@@ -28,6 +28,10 @@ export function createRoutingHandler({ env = process.env, getRouting = () => pro
       if (!Object.hasOwn(FEATURES, body.feature) || FEATURES[body.feature].client !== client) {
         return res.status(403).json({ error: "feature_not_allowed" });
       }
+      if (body.action === "claim-arcade-free") {
+        if (client !== "shared" || !["arcade-memory","arcade-settings"].includes(body.feature)) return res.status(403).json({error:"feature_not_allowed"});
+        return res.status(200).json(await routing.claimArcadeFree(body.feature));
+      }
       if (body.action === "policy") return res.status(200).json(await routing.policy(body.feature));
       if (body.action === "openai") return res.status(200).json(await routing.openAI(body.feature, body.input));
       if (body.action === "report") {

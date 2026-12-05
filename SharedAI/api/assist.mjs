@@ -110,11 +110,11 @@ function normalize(body){
  return {task:body.task,instruction:body.instruction.trim(),context:body.context||''};
 }
 export {validate,normalize,parseResult};
-export function createHandler({env=process.env,fetcher=fetch}={}){
+export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}={}){
  const recent=[];
  return async function handler(req,res){
   const origin=req.headers.origin;
-  if(origin&&!ORIGINS.has(origin))return res.status(403).json({error:'Origin not allowed.'});
+  if(arcadePublic ? origin!=='https://to-shreds.github.io' : origin&&!ORIGINS.has(origin))return res.status(403).json({error:'Origin not allowed.'});
   if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}
   res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');
@@ -122,11 +122,15 @@ export function createHandler({env=process.env,fetcher=fetch}={}){
   res.setHeader('X-Content-Type-Options','nosniff');
   if(req.method==='OPTIONS')return res.status(204).end();
   if(req.method!=='POST')return res.status(405).json({error:'Use POST.'});
-  if(!env.AI_ACCESS_TOKEN||env.AI_ACCESS_TOKEN.length<24)return res.status(503).json({error:'Gateway access token is not configured.'});
-  if(!equalToken(req.headers.authorization,env.AI_ACCESS_TOKEN))return res.status(401).json({error:'Invalid personal AI access token.'});
-  if(Number(req.headers['content-length'])>220000)return res.status(413).json({error:'Payload too large.'});
+  if(!arcadePublic){
+   if(!env.AI_ACCESS_TOKEN||env.AI_ACCESS_TOKEN.length<24)return res.status(503).json({error:'Gateway access token is not configured.'});
+   if(!equalToken(req.headers.authorization,env.AI_ACCESS_TOKEN))return res.status(401).json({error:'Invalid personal AI access token.'});
+  }
+  if(Number(req.headers['content-length'])>(arcadePublic?14000:220000))return res.status(413).json({error:'Payload too large.'});
   let input;
-  try{const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;if(JSON.stringify(raw).length>220000)throw Error('PAYLOAD_TOO_LARGE');input=normalize(raw);}
+  try{const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;if(JSON.stringify(raw).length>(arcadePublic?14000:220000))throw Error('PAYLOAD_TOO_LARGE');
+   if(arcadePublic&&(!['arcade-memory','arcade-settings'].includes(raw?.task)||raw.consent!==true||!str(raw.instruction,1000)||!str(raw.context??'',10000)))throw Error('INVALID_ARCADE_REQUEST');
+   input=normalize(raw);}
   catch(e){return res.status(400).json({error:'Invalid request, missing consent, or source exceeds the limit.'});}
   const now=Date.now();while(recent.length&&recent[0]<now-60000)recent.shift();
   if(recent.length>=12)return res.status(429).json({error:'Too many requests. Try again in a minute.'});
@@ -134,7 +138,13 @@ export function createHandler({env=process.env,fetcher=fetch}={}){
   const token=env.ROUTING_SERVICE_TOKEN;
   const rpc=(action,payload={},timeout)=>routingCall(token,action,input.task,payload,timeout,fetcher);
   let order=['openrouter','1min'];
-  if(token){
+  if(arcadePublic){
+   // Public Arcade requests never enter the general paid-provider routing loop.
+   if(!token||(!env.OPENROUTER_API_KEY&&!env.ROUTING_FREE_TOKEN))return res.status(503).json({error:'Free game setup is unavailable. Use the regular game settings.'});
+   try{const claim=await rpc('claim-arcade-free',{},6500);if(claim.ok!==true)throw Error('invalid_claim');}
+   catch(e){return res.status(e.message==='arcade_free_limit'?429:503).json({error:e.message==='arcade_free_limit'?'Free game setup has reached its request limit. Use the regular settings or try later.':'Free game setup is temporarily unavailable. Use the regular game settings.'});}
+   order=['openrouter'];
+  }else if(token){
    try{order=(await rpc('policy')).order;}
    catch{return res.status(503).json({error:'AI routing settings are temporarily unavailable.'});}
   }
@@ -157,7 +167,7 @@ export function createHandler({env=process.env,fetcher=fetch}={}){
      const free=provider==='openrouter';
      const timeout=order.length>2?16000:22000;
      const body={model,messages,max_tokens:maxTokens,temperature:0.1,
-      ...(free?{provider:{max_price:{prompt:0,completion:0}}}:{store:false})};
+      ...(free?{provider:{max_price:{prompt:0,completion:0},...(arcadePublic?{allow_fallbacks:false,data_collection:'deny',zdr:true}:{})}}:{store:false})};
      const response=free?await freeRequest(env,fetcher,body,timeout):await fetcher(local.url,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+env[local.key]},
       body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
@@ -183,7 +193,7 @@ export function createHandler({env=process.env,fetcher=fetch}={}){
    }
   }
   await report();
-  return res.status(502).json({error:'Both configured providers failed or returned an invalid result. No action was applied.'});
+  return res.status(502).json({error:arcadePublic?'Free AI could not prepare these settings. No paid provider was used. Use the regular settings or try again.':'Both configured providers failed or returned an invalid result. No action was applied.'});
  };
 }
 export default createHandler();

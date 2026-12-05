@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'SharedAI/**'
+      - 'pongbot/ai/**'
       - '.github/workflows/shared-ai-retro-tests.yml'
 jobs:
   gateway:
@@ -13,3 +14,5 @@ jobs:
         with:
           node-version: '22'
       - run: node --test SharedAI/test/*.test.mjs
+      - run: npm ci --prefix pongbot/ai
+      - run: node --test pongbot/ai/test/routing.test.mjs
