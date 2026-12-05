@@ -1,0 +1,39 @@
+name: Tokenless Arcade production smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/arcade-live-tokenless-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify no credentials or paid access, then one synthetic free setup
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const url='https://jon-apps-ai.vercel.app/api/arcade-setup';
+          const origin='https://to-shreds.github.io';
+          const body={task:'arcade-memory',instruction:'Two players named A and B, biggest board, alternate every turn, start with A.',context:'{"size":"4x4","matchSize":2,"turnRule":"miss"}',consent:true};
+          const post=(payload,from=origin,target=url)=>fetch(target,{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(55_000)});
+          const opt=await fetch(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+          assert.equal(opt.status,204);
+          assert.equal(opt.headers.get('access-control-allow-origin'),origin);
+          assert.equal((await post(body,'https://example.org')).status,403);
+          assert.equal((await post({...body,task:'media'})).status,400);
+          assert.equal((await post({...body,consent:false})).status,400);
+          assert.equal((await post(body,origin,'https://jon-apps-ai.vercel.app/api/assist')).status,401);
+          const live=await post(body);
+          const data=await live.json();
+          if(live.status!==200){ console.log('LIVE_FREE_STATUS',live.status,String(data.error).slice(0,250)); process.exit(1); }
+          assert.equal(data.provider,'OpenRouter');
+          assert.equal(data.result.size,'5x9');
+          assert.equal(data.result.turnRule,'always');
+          assert.deepEqual(data.result.players.map(p=>p.name),['A','B']);
+          console.log('PASS tokenless production setup, zero-price route, correct Memory proposal; private assist remains protected');
+          JS
