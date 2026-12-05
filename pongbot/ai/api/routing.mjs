@@ -29,7 +29,7 @@ export function createRoutingHandler({ env = process.env, getRouting = () => pro
         return res.status(403).json({ error: "feature_not_allowed" });
       }
       if (body.action === "claim-arcade-free") {
-        if (client !== "shared" || !["arcade-memory","arcade-settings"].includes(body.feature)) return res.status(403).json({error:"feature_not_allowed"});
+        if (client !== "shared" || !["arcade-memory","arcade-settings","arcade-recommendations","arcade-game-bot"].includes(body.feature)) return res.status(403).json({error:"feature_not_allowed"});
         return res.status(200).json(await routing.claimArcadeFree(body.feature));
       }
       if (body.action === "policy") return res.status(200).json(await routing.policy(body.feature));

@@ -28,6 +28,7 @@ export const FEATURES = {
   "arcade-memory": { title: "Arcade Memory setup", client: "shared", choices: shared },
   "arcade-settings": { title: "Arcade game setup", client: "shared", choices: shared },
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: shared },
+  "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-only","paused"] },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
   torbox: { title: "TorBox, authenticated AI discovery", client: "torbox", choices: ["free-first", "free-openai", "free-only", "paused"] },
   pongbot: { title: "Pongbot drill generator", client: "local", choices: [...privateText, "free-first", "free-only"] },
@@ -57,7 +58,7 @@ function initial() {
 }
 
 function defaultRoute(feature) {
-  return { strategy: FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0] };
+  return { strategy: feature === "arcade-game-bot" ? "free-only" : FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0] };
 }
 
 function routeFor(state, feature) {
@@ -215,7 +216,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     async status() { return info((await read()).state, now()); },
     async policy(feature) { return routeFor((await read()).state, feature); },
     async claimArcadeFree(feature) {
-      if (!['arcade-memory','arcade-settings'].includes(feature)) fail('feature_not_allowed',403);
+      if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
       return change((state, at) => {
         if (!routeFor(state, feature).order.includes('openrouter')) fail('arcade_free_disabled',503);
         // Shared rolling quotas across all gateway instances and both setup tasks.

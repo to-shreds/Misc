@@ -126,10 +126,10 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
    if(!env.AI_ACCESS_TOKEN||env.AI_ACCESS_TOKEN.length<24)return res.status(503).json({error:'Gateway access token is not configured.'});
    if(!equalToken(req.headers.authorization,env.AI_ACCESS_TOKEN))return res.status(401).json({error:'Invalid personal AI access token.'});
   }
-  if(Number(req.headers['content-length'])>(arcadePublic?14000:220000))return res.status(413).json({error:'Payload too large.'});
+  if(Number(req.headers['content-length'])>220000)return res.status(413).json({error:'Payload too large.'});
   let input;
-  try{const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;if(JSON.stringify(raw).length>(arcadePublic?14000:220000))throw Error('PAYLOAD_TOO_LARGE');
-   if(arcadePublic&&(!['arcade-memory','arcade-settings'].includes(raw?.task)||raw.consent!==true||!str(raw.instruction,1000)||!str(raw.context??'',10000)))throw Error('INVALID_ARCADE_REQUEST');
+  try{const raw=typeof req.body==='string'?JSON.parse(req.body):req.body;if(JSON.stringify(raw).length>220000)throw Error('PAYLOAD_TOO_LARGE');
+   if(arcadePublic&&(!['arcade-memory','arcade-settings','arcade-recommendations'].includes(raw?.task)||raw.consent!==true||!str(raw.instruction,1000)||!str(raw.context??'',raw.task==='arcade-recommendations'?MAX_SOURCE:10000)))throw Error('INVALID_ARCADE_REQUEST');
    input=normalize(raw);}
   catch(e){return res.status(400).json({error:'Invalid request, missing consent, or source exceeds the limit.'});}
   const now=Date.now();while(recent.length&&recent[0]<now-60000)recent.shift();
@@ -140,9 +140,9 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
   let order=['openrouter','1min'];
   if(arcadePublic){
    // Public Arcade requests never enter the general paid-provider routing loop.
-   if(!token||(!env.OPENROUTER_API_KEY&&!env.ROUTING_FREE_TOKEN))return res.status(503).json({error:'Free game setup is unavailable. Use the regular game settings.'});
+   if(!token||(!env.OPENROUTER_API_KEY&&!env.ROUTING_FREE_TOKEN))return res.status(503).json({error:'Free Arcade AI is unavailable. Regular games still work.'});
    try{const claim=await rpc('claim-arcade-free',{},6500);if(claim.ok!==true)throw Error('invalid_claim');}
-   catch(e){return res.status(e.message==='arcade_free_limit'?429:503).json({error:e.message==='arcade_free_limit'?'Free game setup has reached its request limit. Use the regular settings or try later.':'Free game setup is temporarily unavailable. Use the regular game settings.'});}
+   catch(e){return res.status(e.message==='arcade_free_limit'?429:503).json({error:e.message==='arcade_free_limit'?'Free Arcade AI has reached its request limit. Try later or use the regular controls.':'Free Arcade AI is temporarily unavailable. Regular games still work.'});}
    order=['openrouter'];
   }else if(token){
    try{order=(await rpc('policy')).order;}
@@ -168,7 +168,7 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
      const timeout=order.length>2?16000:22000;
      const body={model,messages,max_tokens:maxTokens,temperature:0.1,
       ...(free?{provider:{max_price:{prompt:0,completion:0},...(arcadePublic?{allow_fallbacks:false,data_collection:'deny',zdr:true}:{})}}:{store:false})};
-     const response=free?await freeRequest(env,fetcher,body,timeout):await fetcher(local.url,{method:'POST',redirect:'error',
+     const response=free?await freeRequest(env,fetcher,body,timeout,{retryDirectAuth:arcadePublic}):await fetcher(local.url,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+env[local.key]},
       body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
      const json=await response.json();
@@ -178,8 +178,9 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
      if(free&&(Number(json?.usage?.cost)>0||json?.error?.code==='nonzero_free_cost'))throw Error('nonzero_free_cost');
      if(!response.ok)throw Error(response.status===401||response.status===403?'provider_authentication':response.status===429?'rate_limited':'provider_unavailable');
      output=choice?.message?.content;model=typeof json.model==='string'?json.model.slice(0,100):model;rawUsage=json.usage;
+     if(arcadePublic&&typeof output!=='string')throw Error('invalid_output');
     }
-    const value=parseResult(output);
+    let value;try{value=parseResult(output);}catch{throw Error('invalid_output');}
     if(!validate(input.task,value)||(input.task==='arcade-recommendations'&&!validateRecommendationIds(value,input.context)))throw Error('invalid_output');
     attempts.push({provider,model,outcome:'success'});
     await report();
@@ -193,7 +194,12 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
    }
   }
   await report();
-  return res.status(502).json({error:arcadePublic?'Free AI could not prepare these settings. No paid provider was used. Use the regular settings or try again.':'Both configured providers failed or returned an invalid result. No action was applied.'});
+  if(arcadePublic){
+   const reason=attempts.at(-1)?.outcome||'provider_unavailable';
+   const explanation={provider_authentication:'The free AI service needs its server credentials checked.',rate_limited:'The free AI provider is busy. Try again later.',provider_unavailable:'The free AI provider is temporarily unavailable.',invalid_output:'Free AI returned an invalid result. Try a simpler request.'}[reason]||'Free AI could not complete this request.';
+   return res.status(502).json({error:explanation+' No paid provider was used. Regular games still work.',reason});
+  }
+  return res.status(502).json({error:'Both configured providers failed or returned an invalid result. No action was applied.'});
  };
 }
 export default createHandler();

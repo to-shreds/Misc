@@ -123,3 +123,37 @@ test('tokenless Arcade setup is free-only, consent-gated and requires a durable 
  assert.deepEqual(calls.slice(4).map(c=>c.body.action??'free'),['claim-arcade-free','free','report']);
  assert.equal(calls.some(c=>c.url.includes('1min.ai')||c.body.action==='openai'),false);
 });
+
+test('public recommendations accept a real bounded catalog with no credential and reject invented IDs',async()=>{
+ const env={OPENROUTER_API_KEY:'fixture',ONEMIN_API_KEY:'never',ROUTING_SERVICE_TOKEN:'fixture'};
+ let invalid=false;const calls=[];
+ const handler=createHandler({env,arcadePublic:true,fetcher:async(url,opts)=>{
+  const body=JSON.parse(opts.body);calls.push({url,body});
+  if(url.includes('/api/routing'))return Response.json({ok:true});
+  assert.match(url,/openrouter\.ai/);assert.equal(body.model,'openrouter/free');
+  return Response.json({choices:[{message:{content:JSON.stringify({recommendations:[{id:invalid?1800:1,reason:'Game choice'}],summary:'Try this'})}}]});
+ }});
+ const body={task:'arcade-recommendations',instruction:'Two players',context:JSON.stringify({console:'Nintendo',entries:Array.from({length:1047},(_,i)=>({id:i+1,title:'Game '+i}))}),consent:true};
+ assert.ok(body.context.length>14000);
+ async function send(b){const res=mockRes();await handler({method:'POST',headers:{origin:'https://to-shreds.github.io'},body:b},res);return res;}
+ assert.equal((await send(body)).statusCode,200);
+ invalid=true;assert.equal((await send(body)).statusCode,502);
+ assert.equal(calls.some(c=>c.url.includes('1min.ai')||c.body.action==='openai'),false);
+ const before=calls.length;assert.equal((await send({...body,context:'x'.repeat(100001)})).statusCode,400);assert.equal(calls.length,before);
+});
+test('public route tries a second configured free credential only on relay authentication rejection',async()=>{
+ const env={OPENROUTER_API_KEY:'direct-fixture',ROUTING_FREE_TOKEN:'relay-fixture',ROUTING_SERVICE_TOKEN:'routing-fixture',ONEMIN_API_KEY:'never'};
+ const calls=[];let code=401;
+ const handler=createHandler({env,arcadePublic:true,fetcher:async(url,opts)=>{
+  const body=JSON.parse(opts.body);calls.push({url,body});
+  if(url.includes('/api/routing'))return Response.json({ok:true});
+  if(url.includes('/api/openrouter'))return Response.json({error:'unauthorized'},{status:code});
+  assert.equal(body.model,'openrouter/free');assert.equal(body.provider.zdr,true);assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
+  return Response.json({choices:[{message:{content:JSON.stringify(sample)}}]});
+ }});
+ async function send(){const res=mockRes();await handler({method:'POST',headers:{origin:'https://to-shreds.github.io'},body:{task:'arcade-memory',instruction:'setup',context:'',consent:true}},res);return res;}
+ assert.equal((await send()).statusCode,200);
+ assert.equal(calls.filter(c=>c.url.includes('openrouter.ai')).length,1);
+ code=429;const r=await send();assert.equal(r.statusCode,502);assert.equal(r.value.reason,'rate_limited');
+ assert.equal(calls.filter(c=>c.url.includes('openrouter.ai')).length,1);
+});
