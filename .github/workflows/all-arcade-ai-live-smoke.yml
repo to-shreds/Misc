@@ -1,0 +1,49 @@
+name: All Arcade AI live smoke
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/all-arcade-ai-live-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify public endpoints and free-only generation with synthetic data
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const root='https://jon-apps-ai.vercel.app/api/';
+          const origin='https://to-shreds.github.io';
+          const post=(route,body,from=origin)=>fetch(root+route,{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(55_000)});
+          const memory={task:'arcade-memory',instruction:'Two players named A and B, biggest board, alternate every turn, start with A.',context:'{"size":"4x4","matchSize":2,"turnRule":"miss"}',consent:true};
+          const retro={task:'arcade-recommendations',instruction:'Recommend a two-player cooperative game.',context:JSON.stringify({console:'NES',entries:[{id:1,title:'Contra'},{id:2,title:'Super Mario Bros.'}]}),consent:true};
+          const bot={type:'madlibs',level:'grade2',topic:'animals',consent:true};
+          for(const route of ['arcade-setup','game-bot']){
+            const pre=await fetch(root+route,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'content-type'}});
+            assert.equal(pre.status,204);assert.equal(pre.headers.get('access-control-allow-origin'),origin);
+          }
+          assert.equal((await post('arcade-setup',{...memory,task:'media'})).status,400);
+          assert.equal((await post('arcade-setup',retro,'https://example.org')).status,403);
+          assert.equal((await post('assist',memory)).status,401);
+          assert.equal((await post('game-bot',{...bot,consent:false})).status,400);
+          assert.equal((await post('game-bot',{...bot,messages:['secret']})).status,400);
+          assert.equal((await post('game-bot',bot,'https://example.org')).status,403);
+          console.log('PASS public CORS, scope, consent, no chat data and private endpoint protection');
+          let failures=0;
+          for(const [route,body] of [['arcade-setup',memory],['arcade-setup',retro],['game-bot',bot]]){
+            const r=await post(route,body);const data=await r.json();
+            const task=body.task||'arcade-game-bot';
+            if(r.status!==200){failures++;console.log('LIVE_RESULT',task,r.status,String(data.reason||'').slice(0,80),String(data.error||'').slice(0,250));continue;}
+            assert.ok(['OpenRouter','OpenRouter Free'].includes(data.provider));
+            if(task==='arcade-memory'){assert.equal(data.result.size,'5x9');assert.equal(data.result.turnRule,'always');assert.deepEqual(data.result.players.map(p=>p.name),['A','B']);}
+            if(task==='arcade-recommendations'){assert.ok(data.result.recommendations.every(x=>[1,2].includes(x.id)));}
+            if(task==='arcade-game-bot'){assert.equal(data.pack.type,'madlibs');assert.equal(data.reviewRequired,true);}
+            console.log('LIVE_RESULT',task,200,'valid free-only response');
+          }
+          if(failures)process.exitCode=1;
+          JS
