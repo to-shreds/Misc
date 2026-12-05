@@ -116,3 +116,15 @@ test('public Arcade quota is shared across tasks and instances, and respects the
  assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_SHARED_TOKEN,{feature:'media'})).code,403);
  assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_TORBOX_TOKEN,{feature:'arcade-settings'})).code,403);
 });
+
+test('all four public Arcade AI features share the existing quota and Game Bot can be paused',async()=>{
+ const r=start();
+ assert.deepEqual((await r.policy('arcade-game-bot')).order,['openrouter']);
+ for(const feature of ['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'])assert.deepEqual(await r.claimArcadeFree(feature),{ok:true});
+ await assert.rejects(r.claimArcadeFree('arcade-game-bot'),{code:'arcade_free_limit'});
+ await assert.rejects(r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'credits-first',model:'gpt-6-luna'}}),{code:'invalid_route'});
+ const backend=createRoutingHandler({env,getRouting:()=>r});
+ assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_SHARED_TOKEN,{feature:'arcade-game-bot'})).code,429);
+ await r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'paused',model:'gpt-6-luna'}});
+ await assert.rejects(r.claimArcadeFree('arcade-game-bot'),{code:'arcade_free_disabled'});
+});
