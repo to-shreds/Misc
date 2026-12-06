@@ -22,6 +22,7 @@ export function createRoutingHandler({ env = process.env, getRouting = () => pro
       const routing = getRouting();
       if (admin) {
         if (body.action === "status") return res.status(200).json(await routing.status());
+        if (body.action === "check") return res.status(200).json(await routing.checkProvider(body.provider));
         if (body.action === "save") return res.status(200).json(await routing.save(body));
         return res.status(400).json({ error: "invalid_action" });
       }
