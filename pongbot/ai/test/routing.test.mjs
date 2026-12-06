@@ -8,7 +8,6 @@ const at = Date.parse("2026-12-05T20:00:00Z");
 const env = { VERCEL_ENV: "production", OPENAI_API_KEY: "fixture-key", ROUTING_ADMIN_TOKEN: "a".repeat(64),
   ROUTING_SHARED_TOKEN: "s".repeat(64), ROUTING_TORBOX_TOKEN: "t".repeat(64) };
 const input = { messages: [{role:"user",content:"Make a tiny test."}], maxTokens: 200 };
-const grant = (revision, capCents = 10_000, until = "2026-12-31") => ({revision,grant:{confirmed:true,capCents,until}});
 const success = () => Response.json({status:"completed",usage:{input_tokens:20,output_tokens:20},
   output:[{type:"message",content:[{type:"output_text",text:"ok"}]}]});
 const start = (overrides={}) => makeRouting({store:memoryStore(), env, now:()=>at, fetcher:success, ...overrides});
@@ -28,36 +27,69 @@ test("routing changes are versioned and can roll back without changing spending"
   await r.save({revision:1,feature:"media",rollback:true});
   assert.equal((await r.policy("media")).strategy,"free-first");
   await assert.rejects(r.save({revision:2,feature:"torbox",route:{strategy:"openai-first",model:"gpt-6-luna"}}),{code:"invalid_route"});
-  await assert.rejects(r.save(grant(2,10001)),{code:"invalid_grant"});
+  await assert.rejects(r.save({revision:2,grant:{confirmed:true,capCents:10001,until:"2026-12-31"}}),{code:"grant_obsolete"});
 });
 
-test("OpenAI is gated by the grant, key fingerprint, pause and expiry",async()=>{
+test("OpenAI starts automatically with a $100 Eastern calendar-month cap; key rotation and switches preserve spending",async()=>{
   let now=at, calls=0;
   const store=memoryStore(), fetcher=async()=>{calls++;return success()};
   const r=start({store,now:()=>now,fetcher});
-  await assert.rejects(r.openAI("pongbot", input),{code:"grant_confirmation_required"});
-  await r.save(grant(0));
-  assert.equal((await r.openAI("pongbot", input)).text,"ok");
-  const spent=(await r.status()).budget.spentMicros;
-  assert.ok(spent>0);
-  const rotated=start({store,env:{...env,OPENAI_API_KEY:"rotated-fixture-key"},fetcher});
-  await assert.rejects(rotated.openAI("pongbot",input),{code:"grant_confirmation_required"});
-  await r.save({revision:1,grant:{pause:true}});
-  await assert.rejects(r.openAI("pongbot",input),{code:"grant_confirmation_required"});
-  await r.save(grant(2));
-  assert.equal((await r.status()).budget.spentMicros,spent);
-  now=Date.parse("2026-12-31T00:00:00Z");
-  await assert.rejects(r.openAI("pongbot",input),{code:"grant_confirmation_required"});
-  assert.equal(calls,1);
+  let status=await r.status();
+  assert.equal(status.budget.active,true);assert.equal(status.budget.period,"2026-12");
+  assert.equal(status.budget.limitCents,10000);assert.equal(status.budget.remainingMicros,100_000_000);
+  assert.equal((await r.openAI("pongbot",input)).text,"ok");
+  const spent=(await r.status()).budget.spentMicros;assert.ok(spent>0);
+  const rotated=start({store,env:{...env,OPENAI_API_KEY:"rotated-fixture-key"},now:()=>now,fetcher});
+  assert.equal((await rotated.status()).budget.spentMicros,spent);
+  await rotated.openAI("pongbot",input);
+  await r.save({revision:0,providerToggle:{provider:"openai",enabled:false}});
+  await assert.rejects(rotated.openAI("pongbot",input),{code:"openai_disabled"});
+  assert.equal((await r.status()).budget.spentMicros,spent*2);
+  await r.save({revision:1,providerToggle:{provider:"openai",enabled:true}});
+  now=Date.parse("2027-01-01T04:59:59Z");
+  assert.equal((await r.status()).budget.spentMicros,spent*2);
+  now=Date.parse("2027-01-01T05:00:00Z");
+  status=await r.status();assert.equal(status.budget.period,"2027-01");assert.equal(status.budget.spentMicros,0);
+  assert.equal(status.budget.remainingMicros,100_000_000);assert.equal(status.budget.active,true);
+  await r.openAI("pongbot",input);assert.equal((await r.status()).budget.spentMicros,spent);
+  assert.equal(calls,3);
+  const missing=start({store,env:{VERCEL_ENV:"production"}});assert.equal((await missing.status()).budget.active,false);
+  await assert.rejects(missing.openAI("pongbot",input),{code:"provider_not_configured"});
+});
+
+test("legacy grant data migrates conservatively without a new confirmation or clearing existing spend",async()=>{
+  const store=memoryStore();
+  await store.write({format:1,revision:7,routes:{},history:[],grant:{paused:true,until:at-1,capCents:10000,credential:"old"},spentMicros:12_345_678,pending:{legacy:{micros:2000,at}},metrics:{}},null);
+  const r=start({store});const status=await r.status();
+  assert.equal(status.budget.active,true);assert.equal(status.budget.spentMicros,12_345_678);assert.equal(status.budget.reservedMicros,2000);
+  await r.openAI("pongbot",input);
+  const saved=(await store.read()).state;assert.equal(saved.budgetMonth,"2026-12");assert.equal(saved.grant,undefined);
+  assert.equal(saved.spentMicros,12_345_690);assert.equal(saved.pending.legacy.month,"2026-12");assert.equal(saved.revision,7);
+});
+
+test("requests crossing the Eastern month boundary settle against their original month, not the new allowance",async()=>{
+  let now=Date.parse("2027-01-01T04:59:59Z"),release,entered;
+  const running=new Promise(resolve=>{entered=resolve});
+  const reply=new Promise(resolve=>{release=resolve});
+  const r=start({now:()=>now,fetcher:async()=>{entered();return reply}});
+  const first=r.openAI("pongbot",input);await running;
+  assert.ok((await r.status()).budget.reservedMicros>0);
+  now+=2000;
+  assert.equal((await r.status()).budget.remainingMicros,100_000_000);
+  release(success());await first;
+  assert.equal((await r.status()).budget.spentMicros,0);
+  await r.openAI("pongbot",input);
+  assert.equal((await r.status()).budget.spentMicros,12);
 });
 
 test("simultaneous invocations cannot reserve against the same remaining dollar",async()=>{
   let release, entered;
   const running=new Promise(resolve=>{entered=resolve});
   const reply=new Promise(resolve=>{release=resolve});
-  const r=start({fetcher:async()=>{entered();return reply}});
+  const store=memoryStore();
+  await store.write({format:1,revision:0,routes:{},history:[],budgetMonth:"2026-12",spentMicros:99_980_000,pending:{},metrics:{}},null);
+  const r=start({store,fetcher:async()=>{entered();return reply}});
   await r.save({revision:0,feature:"pongbot",route:{strategy:"openai-first",model:"gpt-6.2-sol"}});
-  await r.save(grant(1,2));
   const first=r.openAI("pongbot",input);
   await running;
   await assert.rejects(r.openAI("pongbot",input),{code:"app_budget_exhausted"});
@@ -66,7 +98,7 @@ test("simultaneous invocations cannot reserve against the same remaining dollar"
   await first;
   const status=await r.status();
   assert.equal(status.budget.reservedMicros,0);
-  assert.equal(status.budget.spentMicros,240);
+  assert.equal(status.budget.spentMicros,99_980_240);
 });
 
 test("network failure retains the full reservation as spend and provider refusal is terminal",async()=>{
@@ -75,7 +107,6 @@ test("network failure retains the full reservation as spend and provider refusal
     if(failure)throw Error("connection lost");
     return Response.json({status:"completed",output:[{type:"message",content:[{type:"refusal",refusal:"fixture"}]}]});
   }});
-  await r.save(grant(0));
   await assert.rejects(r.openAI("toolbox-text",input),{code:"provider_unavailable"});
   assert.ok((await r.status()).budget.spentMicros>0);
   failure=false;
