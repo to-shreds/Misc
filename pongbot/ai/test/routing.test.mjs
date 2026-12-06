@@ -10,7 +10,8 @@ const env = { VERCEL_ENV: "production", OPENAI_API_KEY: "fixture-key", ROUTING_A
 const input = { messages: [{role:"user",content:"Make a tiny test."}], maxTokens: 200 };
 const success = () => Response.json({status:"completed",usage:{input_tokens:20,output_tokens:20},
   output:[{type:"message",content:[{type:"output_text",text:"ok"}]}]});
-const start = (overrides={}) => makeRouting({store:memoryStore(), env, now:()=>at, fetcher:success, ...overrides});
+const modelList = ids=>Response.json({data:ids.map(id=>({id,owned_by:"fixture"}))});
+const start = (overrides={}) => makeRouting({store:memoryStore(), env, now:()=>at, fetcher:async(url)=>url.endsWith("/models")?modelList(["gpt-6-luna","gpt-6.2-sol"]):success(), ...overrides});
 async function call(backend, action, key, args={}) {
   const res={headers:{},setHeader(k,v){this.headers[k]=v},status(n){this.code=n;return this},json(v){this.value=v;return this}};
   await backend({method:"POST",headers:{authorization:"Bearer "+key},body:{action,...args}},res);
@@ -88,9 +89,8 @@ test("simultaneous invocations cannot reserve against the same remaining dollar"
   const running=new Promise(resolve=>{entered=resolve});
   const reply=new Promise(resolve=>{release=resolve});
   const store=memoryStore();
-  await store.write({format:1,revision:0,routes:{},history:[],budgetMonth:"2026-12",spentMicros:99_980_000,pending:{},metrics:{}},null);
+  await store.write({format:1,revision:0,routes:{pongbot:{strategy:"openai-first",model:"gpt-6.2-sol"}},history:[],budgetMonth:"2026-12",spentMicros:99_980_000,pending:{},metrics:{}},null);
   const r=start({store,fetcher:async()=>{entered();return reply}});
-  await r.save({revision:0,feature:"pongbot",route:{strategy:"openai-first",model:"gpt-6.2-sol"}});
   const first=r.openAI("pongbot",input);
   await running;
   await assert.rejects(r.openAI("pongbot",input),{code:"app_budget_exhausted"});
@@ -220,4 +220,54 @@ test("provider connection checks are GET only, authenticated, and redact respons
  assert.equal(requests.every(r=>r.method==="GET"),true);assert.equal(requests[1].auth,"Bearer one-secret");assert.equal(requests[2].url,"https://api.openai.com/v1/models");
  const missing=makeRouting({store:{},env:{},fetcher:async()=>{throw Error("unexpected request")}});assert.equal((await missing.checkProvider("1min")).result,"not_configured");await assert.rejects(missing.checkProvider("invalid"),{code:"invalid_provider"});
  const denied=makeRouting({store:{},env:{ONEMIN_API_KEY:"test"},fetcher:async()=>Response.json({error:"secret"},{status:401})});assert.equal((await denied.checkProvider("1min")).result,"authentication_rejected");
+});
+
+
+test("live catalogs, compatible per-feature selections and atomic bulk selection",async()=>{
+ const modelEnv={...env,ONEMIN_API_KEY:env.OPENAI_API_KEY};
+ const calls=[];
+ const r=start({env:modelEnv,fetcher:async(url,opts)=>{
+  calls.push({url,method:opts.method});
+  if(url.includes("api.1min.ai"))return modelList(["gpt-4.1-mini","gpt-6.2-sol","qwen3-max"]);
+  if(url.endsWith("/models"))return modelList(["gpt-6-luna","gpt-6.2-astra","gpt-image-2.6-flare","unpriced-model"]);
+  return success();
+ }});
+ const catalog=await r.catalog();
+ assert.equal(catalog["1min"].ok,true);
+ assert.equal(catalog.openai.reportedCount,4);
+ assert.equal(catalog.openai.models.length,2);
+ assert.ok(!catalog["1min"].models.find(x=>x.id==="qwen3-max").features.includes("pongbot"));
+ assert.ok(catalog["1min"].models.find(x=>x.id==="qwen3-max").features.includes("media"));
+ assert.ok(!catalog.openai.models[0].features.includes("arcade-memory"));
+ assert.equal((await r.policy("pongbot")).oneMinModel,"gpt-6.2-sol");
+ let s=await r.save({revision:0,modelChange:{provider:"1min",feature:"media",model:"qwen3-max"}});
+ assert.equal(s.features.media.oneMinModel,"qwen3-max");
+ assert.equal(s.features.pongbot.oneMinModel,"gpt-6.2-sol");
+ await assert.rejects(r.save({revision:s.revision,modelChange:{provider:"1min",feature:"all",model:"qwen3-max"}}),{code:"incompatible_model"});
+ await assert.rejects(r.save({revision:s.revision,modelChange:{provider:"openai",feature:"all",model:"gpt-6.2-sol"}}),{code:"model_unavailable"});
+ s=await r.save({revision:s.revision,modelChange:{provider:"1min",feature:"all",model:"gpt-4.1-mini"}});
+ assert.equal(s.features.pongbot.oneMinModel,"gpt-4.1-mini");
+ assert.equal(s.features.media.oneMinModel,"gpt-4.1-mini");
+ assert.equal(s.features.media.strategy,"free-first");
+ s=await r.save({revision:s.revision,modelChange:{provider:"openai",feature:"all",model:"gpt-6.2-astra"}});
+ assert.equal(s.features.pongbot.model,"gpt-6.2-astra");
+ assert.equal(s.features["arcade-memory"].model,"gpt-6-luna");
+ assert.equal(s.budget.limitCents,10000);
+ const ticket=(await r.claimArcadeFree("arcade-memory",true)).fallbackTicket;
+ assert.equal((await r.claimArcadeFallback("arcade-memory",ticket,true)).model,"gpt-4.1-mini");
+ await r.openAI("pongbot",input);
+ assert.equal((await r.status()).budget.spentMicros,960);
+ assert.ok(calls.filter(x=>x.url.endsWith("/models")).every(x=>x.method==="GET"));
+ await assert.rejects(r.save({revision:0,modelChange:{provider:"1min",feature:"media",model:"gpt-4.1-mini"}}),{code:"stale_policy"});
+ const backend=createRoutingHandler({env:modelEnv,getRouting:()=>r});
+ assert.equal((await call(backend,"catalog",env.ROUTING_ADMIN_TOKEN)).code,200);
+ assert.notEqual((await call(backend,"catalog",env.ROUTING_SHARED_TOKEN,{feature:"media"})).code,200);
+});
+test("failed catalog refresh cannot change model policy",async()=>{
+ const r=start({env:{...env,ONEMIN_API_KEY:env.OPENAI_API_KEY},fetcher:async()=>Response.json({error:"fixture"},{status:401})});
+ const catalog=await r.catalog();
+ assert.equal(catalog["1min"].ok,false);
+ assert.equal(catalog["1min"].reason,"authentication_rejected");
+ await assert.rejects(r.save({revision:0,modelChange:{provider:"1min",feature:"all",model:"gpt-4.1-mini"}}),{code:"catalog_unavailable"});
+ assert.equal((await r.status()).revision,0);
 });
