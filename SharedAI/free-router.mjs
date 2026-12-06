@@ -19,13 +19,28 @@ export async function freeRequest(env,fetcher,body,timeout,{retryDirectAuth=fals
 // option also requires ZDR, for which no free text generator was available.
 // Use the server's own free key, deny training-data collection, and enforce
 // zero-price routing. This does not promise zero retention.
+export const ARCADE_FREE_MODEL='baidu/ernie-5.5-flash-preview:free';
+
 export async function arcadeFreeRequest(env,fetcher,body,timeout){
   if(typeof env.OPENROUTER_API_KEY!=='string'||!env.OPENROUTER_API_KEY.trim())throw Error('provider_authentication');
-  return fetcher('https://openrouter.ai/api/v1/chat/completions',{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(timeout),
+  const deadline=AbortSignal.timeout(timeout);
+  const request=(model,signal)=>fetcher('https://openrouter.ai/api/v1/chat/completions',{
+    method:'POST',redirect:'error',signal,
     headers:{Authorization:'Bearer '+env.OPENROUTER_API_KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({model:'openrouter/free',messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,
+    body:JSON.stringify({model,messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,
       ...(body.compactPack?{reasoning:{effort:'low',exclude:true},response_format:{type:'json_object'}}:{}),
       provider:{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}}})
   });
+  // The general free router intermittently selected stalled providers.
+  // Prefer the free text model that passed real structured-output latency
+  // checks. Keep one free-router fallback inside the same request deadline.
+  let first;
+  try{first=await request(ARCADE_FREE_MODEL,AbortSignal.any([deadline,AbortSignal.timeout(Math.min(timeout,12000))]));}
+  catch(error){if(deadline.aborted||!['TimeoutError','AbortError'].includes(error.name))throw error;return request('openrouter/free',deadline);}
+  if(![404,429,500,502,503,504].includes(first.status)||deadline.aborted)return first;
+  // Never bypass a moderation refusal or a nonzero-price guard.
+  const error=await first.clone().json().catch(()=>null);
+  if(/content_filter|content_policy|refusal/i.test(String(error?.error?.code??''))||error?.error?.code==='nonzero_free_cost'||Number(error?.usage?.cost)>0)return first;
+  await first.body?.cancel();
+  return request('openrouter/free',deadline);
 }
