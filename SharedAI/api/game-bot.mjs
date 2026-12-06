@@ -1,4 +1,4 @@
-import { freeRequest } from "../free-router.mjs";
+import { arcadeFreeRequest } from "../free-router.mjs";
 // Dedicated tokenless, free-only Game Bot pack generator; explicit review remains.
 // No chat messages, participant identifiers, custom prompts, or provider keys leave the server.
 import { routingCall } from '../lib-routing.mjs';
@@ -46,14 +46,14 @@ export function createGameBotHandler({env=process.env,fetcher=fetch,now=Date.now
   let input;try{input=typeof req.body==='string'?JSON.parse(req.body):req.body}catch{return res.status(400).json({error:'Invalid request.'})}
   if(Number(req.headers['content-length'])>2048||!exact(input,['type','level','topic','consent'])||!TYPES.includes(input.type)||!LEVELS.includes(input.level)||!TOPICS.includes(input.topic)||input.consent!==true)return res.status(400).json({error:'Select a game, level and topic, and confirm adult review.'});
   const key=env.OPENROUTER_API_KEY;
-  if(!env.ROUTING_FREE_TOKEN&&(typeof key!=='string'||!key.trim()))return res.status(503).json({error:'OpenRouter Free is not configured. Built-in games still work.'});
+  if(typeof key!=='string'||!key.trim())return res.status(503).json({error:'OpenRouter Free is not configured. Built-in games still work.'});
   const timestamp=now();while(recent.length&&recent[0]<timestamp-60000)recent.shift();if(recent.length>=5)return res.status(429).json({error:'Too many generation requests. Try again in a minute.'});recent.push(timestamp);
   const rpc=(action,payload={},timeout=6500)=>routingCall(env.ROUTING_SERVICE_TOKEN,action,'arcade-game-bot',payload,timeout,fetcher);
   try{if((await rpc('claim-arcade-free')).ok!==true)throw Error('invalid_claim');}
   catch(e){return res.status(e.message==='arcade_free_limit'?429:503).json({error:e.message==='arcade_free_limit'?'Free Arcade AI has reached its request limit. Built-in games still work.':'Free AI is temporarily unavailable. Built-in games still work.'});}
   const report=(outcome,model='openrouter/free')=>rpc('report',{attempts:[{provider:'openrouter',model,outcome}]},1800).catch(()=>{});
   try{
-   const r=await freeRequest(env,fetcher,{model:'openrouter/free',messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],max_tokens:2500,temperature:0.7,provider:{allow_fallbacks:false,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}}},24000,{retryDirectAuth:true});
+   const r=await arcadeFreeRequest(env,fetcher,{model:'openrouter/free',messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],max_tokens:2500,temperature:0.7},24000);
    if(!r.ok){const reason=[401,403].includes(r.status)?'provider_authentication':r.status===429?'rate_limited':'provider_unavailable';await report(reason);return res.status(502).json({error:reason==='provider_authentication'?'The free AI service needs its server credentials checked. Built-in games still work.':'OpenRouter Free is unavailable. No paid fallback was attempted.',reason});}
    const data=await r.json(),choice=data?.choices?.[0],raw=choice?.message?.content;
    if(Number(data?.usage?.cost)>0||data?.error?.code==='nonzero_free_cost'){await report('nonzero_free_cost');return res.status(502).json({error:'The free provider returned an unexpected cost.'});}
