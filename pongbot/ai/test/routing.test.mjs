@@ -271,3 +271,74 @@ test("failed catalog refresh cannot change model policy",async()=>{
  await assert.rejects(r.save({revision:0,modelChange:{provider:"1min",feature:"all",model:"gpt-4.1-mini"}}),{code:"catalog_unavailable"});
  assert.equal((await r.status()).revision,0);
 });
+
+
+test("free catalogs exclude paid and schema-incompatible models; effort and backup persist atomically",async()=>{
+ const liveEnv={...env,OPENROUTER_API_KEY:env.OPENAI_API_KEY,ONEMIN_API_KEY:env.OPENAI_API_KEY};
+ const store=memoryStore(),calls=[];
+ const free=(id,parameters=[],price="0")=>({id,pricing:{prompt:price,completion:price,request:"0"},architecture:{input_modalities:["text"],output_modalities:["text"]},supported_parameters:parameters});
+ const r=start({store,env:liveEnv,fetcher:async(url,opts)=>{
+  calls.push({url,method:opts.method,body:opts.body?JSON.parse(opts.body):null});
+  if(url.includes("openrouter.ai"))return Response.json({data:[free("fixture/text:free"),free("fixture/schema:free",["structured_outputs","response_format"]),free("fixture/paid:free",["structured_outputs"],"0.01"),free("fixture/paid")]});
+  if(url.includes("api.1min.ai"))return modelList(["gpt-6.2-sol","gpt-4.1-mini"]);
+  if(url.endsWith("/models"))return modelList(["gpt-6-luna","gpt-6.2-sol"]);
+  return success();
+ }});
+ const cat=await r.catalog();
+ assert.deepEqual(cat.openrouter.models.map(x=>x.id),["auto","fixture/schema:free","fixture/text:free"]);
+ assert.ok(!cat.openrouter.models.find(x=>x.id==="fixture/text:free").features.includes("pongbot"));
+ await assert.rejects(r.save({revision:0,modelChange:{provider:"openrouter",feature:"pongbot",model:"fixture/text:free"}}),{code:"model_unavailable"});
+ let s=await r.save({revision:0,modelChange:{provider:"openrouter",feature:"all",model:"fixture/schema:free"}});
+ assert.equal(s.features.media.freeModel,"fixture/schema:free");
+ assert.equal(s.features["toolbox-text"].freeModel,"auto");
+ assert.equal((await r.claimArcadeFree("arcade-memory",true,true)).freeModel,"fixture/schema:free");
+ const original=structuredClone(s.configuration);
+ s=await r.save({revision:s.revision,effortChange:{provider:"openai",feature:"pongbot",effort:"high"}});
+ assert.equal(s.features.pongbot.openAIEffort,"high");
+ await r.openAI("pongbot",input);
+ assert.equal(calls.at(-1).body.reasoning.effort,"high");
+ assert.equal((await r.status()).monthlyUsage.pongbot.openai.reported,1);
+ assert.equal((await r.status()).monthlyUsage.pongbot.openai.totalTokens,40);
+ await assert.rejects(r.save({revision:s.revision,effortChange:{provider:"1min",feature:"media",effort:"high"}}),{code:"invalid_effort"});
+ const changed=structuredClone(s.configuration);changed.routes.pongbot.oneMinEffort="medium";changed.providers.openai=false;
+ s=await r.save({revision:s.revision,configuration:changed});
+ assert.equal(s.features.pongbot.oneMinEffort,"medium");
+ assert.equal(s.providerEnabled.openai,false);
+ assert.equal(s.budget.spentMicros,12);
+ s=await r.save({revision:s.revision,restoreConfiguration:true});
+ assert.equal(s.providerEnabled.openai,true);
+ assert.equal(s.features.pongbot.oneMinEffort,"default");
+ s=await r.save({revision:s.revision,configuration:original});
+ assert.equal(s.features.pongbot.openAIEffort,"default");
+ assert.equal(s.budget.spentMicros,12);
+ assert.ok(!JSON.stringify(s.configuration).includes("spentMicros"));
+ assert.ok(!JSON.stringify(s.configuration).includes("fixture-key"));
+});
+
+test("monthly telemetry preserves unknown usage and failure reasons and resets separately from configuration",async()=>{
+ let now=at;
+ const r=start({now:()=>now});
+ await r.report("media",[{provider:"1min",model:"gpt-4.1-mini",outcome:"rate_limited"},{provider:"openrouter",model:"openrouter/free",outcome:"success",usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}}]);
+ let s=await r.status();
+ assert.equal(s.monthlyUsage.media["1min"].unknown,1);
+ assert.equal(s.monthlyUsage.media["1min"].reasons.rate_limited,1);
+ assert.equal(s.monthlyUsage.media.openrouter.totalTokens,15);
+ now=Date.parse("2027-01-01T05:00:00Z");s=await r.status();
+ assert.deepEqual(s.monthlyUsage,{});assert.equal(s.metrics.media.providers["1min"].failure,1);
+});
+
+test("admin verification reads actual feature policy, rejects stale revisions and does not call inference",async()=>{
+ const r=start(),state=await r.status();
+ const backend=createRoutingHandler({env,getRouting:()=>r,fetcher:async(url,opts)=>{
+  if(url.includes("/api/diagnostic")){
+   const b=JSON.parse(opts.body);
+   assert.equal(b.action,"inspect");
+   return Response.json({version:"managed-ai-controls-v1",deployment:"fixture.vercel.app",rows:await Promise.all(b.features.map(async feature=>({feature,ok:true,route:await r.policy(feature)})))});
+  }
+  assert.equal(opts.method,"GET");return Response.json({managedControls:"managed-ai-controls-v1",deployment:"fixture.vercel.app"});
+ }});
+ const good=await call(backend,"verify",env.ROUTING_ADMIN_TOKEN,{revision:state.revision,features:["media","torbox","pongbot"]});
+ assert.equal(good.code,200);assert.equal(good.value.ok,true);assert.equal(good.value.checks.length,3);
+ const stale=await call(backend,"verify",env.ROUTING_ADMIN_TOKEN,{revision:123,features:["media"]});assert.equal(stale.value.ok,false);
+ assert.notEqual((await call(backend,"verify",env.ROUTING_SHARED_TOKEN,{feature:"media",revision:0})).code,200);
+});
