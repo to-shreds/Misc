@@ -4,6 +4,12 @@ export const ROUTING_VERSION = "routing-v1";
 export const MAX_BUDGET_CENTS = 10_000;
 const DAY = 86_400_000;
 const PENDING_LIMIT = 25;
+const MONTH_ZONE = "America/New_York";
+const monthFormatter = new Intl.DateTimeFormat("en-US", {timeZone:MONTH_ZONE, year:"numeric", month:"2-digit"});
+function monthKey(at) {
+  const parts = Object.fromEntries(monthFormatter.formatToParts(new Date(at)).map(({type,value})=>[type,value]));
+  return parts.year+"-"+parts.month;
+}
 const MODEL_RATES = {
   "gpt-6-luna": { input: 0.10, output: 0.50 },
   "gpt-6.2-sol": { input: 2.00, output: 10.00 },
@@ -55,7 +61,7 @@ export function tokenMatches(header, token) {
 }
 
 function initial() {
-  return { format: 1, revision: 0, routes: {}, history: [], grant: null,
+  return { format: 1, revision: 0, routes: {}, history: [],
     spentMicros: 0, pending: {}, metrics: {} };
 }
 
@@ -82,42 +88,38 @@ function routeInput(feature, value) {
   return { strategy: value.strategy, model: value.model };
 }
 
-function grantInput(value, now) {
-  const until = typeof value?.until === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.until) ? Date.parse(value.until + "T00:00:00Z") : NaN;
-  if (!Number.isFinite(until) || new Date(until).toISOString().slice(0, 10) !== value.until ||
-      until <= now || until > now + 35 * DAY || !Number.isSafeInteger(value.capCents) ||
-      value.capCents < 1 || value.capCents > MAX_BUDGET_CENTS || value.confirmed !== true) {
-    fail("invalid_grant", 400);
+// One budget for all routed direct OpenAI requests, independent of the key.
+function normalizeBudget(state, at) {
+  const month = monthKey(at);
+  if (!state.budgetMonth) {
+    // Keep any legacy grant-era spending and reservations in the current month.
+    // Never clear existing usage just because the budget policy changed.
+    state.budgetMonth = month;
+    for (const pending of Object.values(state.pending)) pending.month ??= month;
   }
-  return { until, capCents: value.capCents, paused: false };
-}
-
-function descriptor(state, now, credential) {
-  const { grant } = state;
-  const reserved = Object.values(state.pending).reduce((sum, row) => sum + row.micros, 0);
-  return {
-    active: !!grant && !!credential && grant.credential === credential && !grant.paused && grant.until > now,
-    until: grant ? new Date(grant.until).toISOString().slice(0, 10) : null,
-    limitCents: grant?.capCents ?? MAX_BUDGET_CENTS,
-    spentMicros: state.spentMicros,
-    reservedMicros: reserved,
-    remainingMicros: grant ? Math.max(0, grant.capCents * 10_000 - state.spentMicros - reserved) : 0,
-  };
-}
-
-function applyGrant(state, value, now, credential) {
-  if (value?.pause === true) {
-    if (state.grant) state.grant.paused = true;
-    return;
-  }
-  if (!credential) fail("provider_not_configured");
-  const next = { ...grantInput(value, now), credential };
-  // A change during the existing period never clears usage or pending reservations.
-  if (state.grant && state.grant.until <= now) {
-    if (Object.keys(state.pending).length) fail("requests_still_settling", 409);
+  if (month > state.budgetMonth) {
+    state.budgetMonth = month;
     state.spentMicros = 0;
   }
-  state.grant = next;
+  delete state.grant;
+}
+
+function descriptor(state, now, configured) {
+  const reserved = Object.values(state.pending)
+    .filter(row => row.month === state.budgetMonth)
+    .reduce((sum, row) => sum + row.micros, 0);
+  const remainingMicros = Math.max(0, MAX_BUDGET_CENTS * 10_000 - state.spentMicros - reserved);
+  return {
+    active: !!configured && providerEnabled(state).openai && remainingMicros > 0,
+    configured: !!configured,
+    enabled: providerEnabled(state).openai,
+    period: state.budgetMonth,
+    timeZone: MONTH_ZONE,
+    limitCents: MAX_BUDGET_CENTS,
+    spentMicros: state.spentMicros,
+    reservedMicros: reserved,
+    remainingMicros,
+  };
 }
 
 function record(state, feature, a, now) {
@@ -133,9 +135,10 @@ function record(state, feature, a, now) {
 }
 
 function sweep(state, now) {
+  normalizeBudget(state, now);
   for (const [id, pending] of Object.entries(state.pending)) {
     if (now - pending.at > 150_000) {
-      state.spentMicros += pending.micros;
+      if (pending.month === state.budgetMonth) state.spentMicros += pending.micros;
       delete state.pending[id];
     }
   }
@@ -183,7 +186,7 @@ function providerError(code, status) {
 }
 
 export function makeRouting({ store, env = process.env, fetcher = fetch, now = Date.now }) {
-  const credential = env.OPENAI_API_KEY ? hash(env.OPENAI_API_KEY).toString("hex") : null;
+  const openAIConfigured = !!env.OPENAI_API_KEY;
   async function read() {
     const value = await store.read();
     if (value && (value.state?.format !== 1 || !value.etag)) fail("storage_invalid");
@@ -211,14 +214,14 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     providerConfigured: { openrouter: !!env.OPENROUTER_API_KEY, "1min": !!env.ONEMIN_API_KEY, openai: !!env.OPENAI_API_KEY },
     features: Object.fromEntries(Object.keys(FEATURES).map(f => [f, { ...FEATURES[f], ...routeFor(state, f) }])),
     history: state.history,
-    budget: descriptor(state, at, credential),
+    budget: descriptor(state, at, openAIConfigured),
     metrics: state.metrics,
     openAIConfigured: !!env.OPENAI_API_KEY,
     oneMinConfigured: !!env.ONEMIN_API_KEY,
   });
 
   return {
-    async status() { return info((await read()).state, now()); },
+    async status() { const {state}=await read(); const at=now(); sweep(state,at); return info(state,at); },
     async checkProvider(provider) {
       const endpoints = {
         openrouter: ["OPENROUTER_API_KEY","https://openrouter.ai/api/v1/key"],
@@ -286,7 +289,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
           const disabled = new Set(state.disabledProviders ?? []);
           if(p.enabled) disabled.delete(p.provider); else disabled.add(p.provider);
           state.disabledProviders = PROVIDERS.filter(x=>disabled.has(x));
-        } else if (request.grant !== undefined) applyGrant(state, request.grant, at, credential);
+        } else if (request.grant !== undefined) fail("grant_obsolete",400);
         else {
           const feature = request.feature;
           if (!own(FEATURES, feature)) fail("unknown_feature", 400);
@@ -314,14 +317,13 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       const job = await change((state, at) => {
         const route = routeFor(state, feature);
         if (!route.order.includes("openai")) fail("openai_disabled");
-        const budget = descriptor(state, at, credential);
-        if (!budget.active) fail("grant_confirmation_required");
+        const budget = descriptor(state, at, openAIConfigured);
         const body = buildPaidRequest(input, route.model);
         // Text-only token count is bounded conservatively by the UTF-8 byte size plus framing.
         const micros = 2 * price(route.model, Buffer.byteLength(JSON.stringify(body)) + 2048, body.max_output_tokens);
         if (micros > budget.remainingMicros) fail("app_budget_exhausted", 429);
         if (Object.keys(state.pending).length >= PENDING_LIMIT) fail("routing_busy", 429);
-        state.pending[id] = { micros, at };
+        state.pending[id] = { micros, at, month: state.budgetMonth };
         return { body, model: route.model, micros };
       });
       let estimated = job.micros;
@@ -363,7 +365,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         try {
           await change((state, at) => {
             if (state.pending[id]) {
-              state.spentMicros += estimated;
+              if (state.pending[id].month === state.budgetMonth) state.spentMicros += estimated;
               delete state.pending[id];
             }
             record(state, feature, { provider: "openai", model: job.model, outcome: result }, at);
