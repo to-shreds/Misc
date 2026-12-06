@@ -154,7 +154,7 @@ test('all four public Arcade AI features share the existing quota and Game Bot c
  assert.deepEqual((await r.policy('arcade-game-bot')).order,['openrouter','1min']);
  for(const feature of ['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'])assert.deepEqual(await r.claimArcadeFree(feature),{ok:true});
  await assert.rejects(r.claimArcadeFree('arcade-game-bot'),{code:'arcade_free_limit'});
- await assert.rejects(r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'openai-only',model:'gpt-6-luna'}}),{code:'invalid_route'});
+ await assert.rejects(r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'unknown',model:'gpt-6-luna'}}),{code:'invalid_route'});
  const backend=createRoutingHandler({env,getRouting:()=>r});
  assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_SHARED_TOKEN,{feature:'arcade-game-bot'})).code,429);
  await r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'paused',model:'gpt-6-luna'}});
@@ -238,7 +238,7 @@ test("live catalogs, compatible per-feature selections and atomic bulk selection
  assert.equal(catalog.openai.models.length,2);
  assert.ok(!catalog["1min"].models.find(x=>x.id==="qwen3-max").features.includes("pongbot"));
  assert.ok(catalog["1min"].models.find(x=>x.id==="qwen3-max").features.includes("media"));
- assert.ok(!catalog.openai.models[0].features.includes("arcade-memory"));
+ assert.ok(catalog.openai.models[0].features.includes("arcade-memory"));
  assert.equal((await r.policy("pongbot")).oneMinModel,"gpt-6.2-sol");
  let s=await r.save({revision:0,modelChange:{provider:"1min",feature:"media",model:"qwen3-max"}});
  assert.equal(s.features.media.oneMinModel,"qwen3-max");
@@ -251,7 +251,7 @@ test("live catalogs, compatible per-feature selections and atomic bulk selection
  assert.equal(s.features.media.strategy,"free-first");
  s=await r.save({revision:s.revision,modelChange:{provider:"openai",feature:"all",model:"gpt-6.2-astra"}});
  assert.equal(s.features.pongbot.model,"gpt-6.2-astra");
- assert.equal(s.features["arcade-memory"].model,"gpt-6-luna");
+ assert.equal(s.features["arcade-memory"].model,"gpt-6.2-astra");
  assert.equal(s.budget.limitCents,10000);
  const ticket=(await r.claimArcadeFree("arcade-memory",true)).fallbackTicket;
  assert.equal((await r.claimArcadeFallback("arcade-memory",ticket,true)).model,"gpt-4.1-mini");
@@ -290,7 +290,7 @@ test("free catalogs exclude paid and schema-incompatible models; effort and back
  await assert.rejects(r.save({revision:0,modelChange:{provider:"openrouter",feature:"pongbot",model:"fixture/text:free"}}),{code:"model_unavailable"});
  let s=await r.save({revision:0,modelChange:{provider:"openrouter",feature:"all",model:"fixture/schema:free"}});
  assert.equal(s.features.media.freeModel,"fixture/schema:free");
- assert.equal(s.features["toolbox-text"].freeModel,"auto");
+ assert.equal(s.features["toolbox-text"].freeModel,"fixture/schema:free");
  assert.equal((await r.claimArcadeFree("arcade-memory",true,true)).freeModel,"fixture/schema:free");
  const original=structuredClone(s.configuration);
  s=await r.save({revision:s.revision,effortChange:{provider:"openai",feature:"pongbot",effort:"high"}});
@@ -350,7 +350,7 @@ test("managed three-provider routes accept every ordered subset and preserve glo
  const expected=[[],["openrouter"],["1min"],["openai"],["openrouter","1min"],["openrouter","openai"],["1min","openrouter"],["1min","openai"],["openai","openrouter"],["openai","1min"],["openrouter","1min","openai"],["openrouter","openai","1min"],["1min","openrouter","openai"],["1min","openai","openrouter"],["openai","openrouter","1min"],["openai","1min","openrouter"]];
  assert.deepEqual(new Set(Object.values(orders).map(o=>o.join(","))),new Set(expected.map(o=>o.join(","))));
  let rev=initial.revision;
- for(const feature of ["media","html","rename","utility","comment-master","torbox","pongbot"]){
+ for(const feature of Object.keys(initial.features)){
   for(const [strategy,order] of Object.entries(orders)){
    const status=await r.save({revision:rev++,feature,route:{strategy}});
    assert.deepEqual(status.features[feature].order,order,feature+" "+strategy);
@@ -368,8 +368,8 @@ test("managed three-provider routes accept every ordered subset and preserve glo
   const status=await r.save({revision:rev++,feature:"toolbox-text",route:{strategy}});
   assert.deepEqual(status.features["toolbox-text"].order,orders[strategy]);
  }
- await assert.rejects(r.save({revision:rev,feature:"toolbox-text",route:{strategy:"free-only"}}),{code:"invalid_route"});
- await assert.rejects(r.save({revision:rev,feature:"arcade-game-bot",route:{strategy:"openai-only"}}),{code:"invalid_route"});
+ await assert.rejects(r.save({revision:rev,feature:"toolbox-text",route:{strategy:"unknown"}}),{code:"invalid_route"});
+ await assert.rejects(r.save({revision:rev,feature:"arcade-game-bot",route:{strategy:"unknown"}}),{code:"invalid_route"});
 });
 
 test("explicit Arcade paid-first claims require ordered v2 consent and preserve quotas and safe fallback",async()=>{
@@ -402,4 +402,44 @@ test("explicit Arcade paid-first claims require ordered v2 consent and preserve 
  await r.save({revision:rev++,providerToggle:{provider:"1min",enabled:true}});
  assert.deepEqual((await r.policy(features[1])).order,[]);
  await assert.rejects(r.claimArcadeFree(features[1],true,true,true),{code:"arcade_free_disabled"});
+});
+
+test("v3 Arcade uses the same atomic paid quota and monthly OpenAI cap, rejects legacy and stale consent",async()=>{
+ const r=start();const feature="arcade-memory";
+ let status=await r.save({revision:0,feature,route:{strategy:"openai-credits-openrouter"}});
+ await assert.rejects(r.openAI(feature,input),{code:"arcade_consent_or_policy_changed"});
+ await assert.rejects(r.openAI(feature,input,0),{code:"arcade_consent_or_policy_changed"});
+ assert.equal((await r.openAI(feature,input,status.revision)).text,"ok");
+ assert.ok((await r.status()).budget.spentMicros>0);
+ assert.equal((await r.claimArcadeProvider(feature,"1min",status.revision)).ok,true);
+ assert.equal((await r.claimArcadeProvider(feature,"1min",status.revision)).ok,true);
+ assert.equal((await r.openAI(feature,input,status.revision)).text,"ok");
+ await assert.rejects(r.openAI(feature,input,status.revision),{code:"arcade_fallback_limit"});
+ assert.equal((await r.claimArcadeProvider(feature,"openrouter",status.revision)).ok,true);
+ await assert.rejects(r.claimArcadeProvider(feature,"1min",0),{code:"stale_policy"});
+ status=await r.save({revision:status.revision,feature,route:{strategy:"openai-only"}});
+ await assert.rejects(r.claimArcadeProvider(feature,"1min",status.revision),{code:"provider_disabled"});
+ await assert.rejects(r.claimArcadeFree(feature,true,true,true),{code:"arcade_free_disabled"});
+ const backend=createRoutingHandler({env,getRouting:()=>r});
+ assert.equal((await call(backend,"claim-arcade-provider",env.ROUTING_SHARED_TOKEN,{feature,provider:"1min",revision:status.revision})).code,403);
+ assert.equal((await call(backend,"openai",env.ROUTING_SHARED_TOKEN,{feature,input,revision:status.revision})).code,403);
+});
+test("automatic Toolbox executes every provider in selected order and never spends through the free adapter",async()=>{
+ const {automaticChat}=await import("../api/toolbox.mjs");
+ const calls=[],reported=[];
+ const body={messages:input.messages,max_completion_tokens:100};
+ const providers=["openrouter","1min","openai"];
+ function capture(){return {status(n){this.code=n;return this},json(v){this.value=v;return this}}}
+ const fixture={...env,OPENROUTER_API_KEY:"free-fixture"};
+ const reply=()=>Response.json({choices:[{message:{content:"READY"}}],model:"fixture",usage:{cost:0}});
+ for(const order of [providers,["1min","openai","openrouter"],["openai","openrouter","1min"]]){
+  calls.length=0;
+  const res=capture();
+  const routing={policy:async()=>({order,freeModel:"fixture/text:free",oneMinModel:"gpt-4.1-mini",model:"gpt-6-luna"}),openAI:async()=>{calls.push("openai");if(order.at(-1)!=="openai")throw Error("unavailable");return {text:"READY",model:"gpt-6-luna"}},report:async(_,a)=>reported.push(a)};
+  await automaticChat(body,"paid-fixture",res,{env:fixture,getRouting:()=>routing,fetcher:async(url,opts)=>{const p=url.includes("openrouter")?"openrouter":"1min";calls.push(p);const data=JSON.parse(opts.body);if(p==="openrouter"){assert.equal(data.model,"fixture/text:free");assert.equal(data.provider.max_price.prompt,0);assert.equal(data.provider.max_price.completion,0);}return order.at(-1)===p?reply():Response.json({error:{code:"unavailable"}},{status:503})}});
+  assert.deepEqual(calls,order);assert.equal(res.code,200);
+ }
+ const res=capture();calls.length=0;
+ await automaticChat(body,null,res,{env:fixture,getRouting:()=>({policy:async()=>({order:["openrouter","openai"],freeModel:"auto"}),openAI:async()=>{assert.fail("unexpected paid fallback")},report:async()=>{}}),fetcher:async()=>Response.json({choices:[{message:{content:"answer"}}],usage:{cost:1}})});
+ assert.equal(res.code,502);
 });
