@@ -9,6 +9,9 @@
     },
     "api/arcade-setup.mjs": {
       "maxDuration": 45
+    },
+    "api/diagnostic.mjs": {
+      "maxDuration": 120
     }
   }
 }
