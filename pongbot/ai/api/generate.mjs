@@ -76,10 +76,10 @@ async function generateFree(key,description,attempt){
  if(choice?.finish_reason!=="stop")throw new ProviderError("incomplete_draft");
  return parseDraft(choice.message?.content);
 }
-async function generatePrimary(key,description,attempt){
+async function generatePrimary(key,description,attempt,model){
  const data=await callProvider("https://api.1min.ai/openai/v1/chat/completions",key,{
-  model:PRIMARY_MODEL,reasoning_effort:"low",max_completion_tokens:PRIMARY_MAX_TOKENS,stream:false,store:false,
-  messages:[{role:"developer",content:INSTRUCTIONS},{role:"user",content:description}],
+  model,...(model===PRIMARY_MODEL?{reasoning_effort:"low"}:{}),max_completion_tokens:PRIMARY_MAX_TOKENS,stream:false,store:false,
+  messages:[{role:"system",content:INSTRUCTIONS},{role:"user",content:description}],
   response_format:{type:"json_schema",json_schema:{name:"pongbot_drill",strict:true,schema:SCHEMA}}
  },60000,attempt);
  const choice=data?.choices?.[0];
@@ -132,16 +132,16 @@ export function createGenerator({env=process.env,getRouting=()=>productionRoutin
  for(const provider of route.order){
   if(!available[provider])continue;
   const {name,model}=PROVIDERS[provider];
-  const attempt={provider:name,model:model??route.model,outcome:"unknown",...normalizeUsage(null,true)};
+  const attempt={provider:name,model:provider==="1min"?(route.oneMinModel??PRIMARY_MODEL):model??route.model,outcome:"unknown",...normalizeUsage(null,true)};
   attempts.push(attempt);
   try{
    const drill=provider==="openrouter"?await generateFree(free,description.trim(),attempt)
-    :provider==="1min"?await generatePrimary(primary,description.trim(),attempt):await generateDirect(routing,description.trim(),attempt);
+    :provider==="1min"?await generatePrimary(primary,description.trim(),attempt,attempt.model):await generateDirect(routing,description.trim(),attempt);
    attempt.outcome="success";
    audit.push({provider,model:attempt.model,outcome:attempt.outcome});
    if(routing)await routing.report("pongbot",audit).catch(()=>{});
    return res.status(200).json({...drill,generation:{provider:name,model:attempt.model,
-    ...(provider==="openai"?{reasoning:"medium"}:provider==="1min"?{reasoning:"low"}:{}),
+    ...(provider==="openai"?{reasoning:"medium"}:provider==="1min"&&attempt.model===PRIMARY_MODEL?{reasoning:"low"}:{}),
     ...(reason?{fallbackReason:reason}:{})},attempts});
   }catch(error){
    const known=error instanceof ProviderError||error instanceof RoutingError;
