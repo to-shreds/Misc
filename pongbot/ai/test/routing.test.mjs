@@ -119,7 +119,7 @@ test('public Arcade quota is shared across tasks and instances, and respects the
 
 test('all four public Arcade AI features share the existing quota and Game Bot can be paused',async()=>{
  const r=start();
- assert.deepEqual((await r.policy('arcade-game-bot')).order,['openrouter']);
+ assert.deepEqual((await r.policy('arcade-game-bot')).order,['openrouter','1min']);
  for(const feature of ['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'])assert.deepEqual(await r.claimArcadeFree(feature),{ok:true});
  await assert.rejects(r.claimArcadeFree('arcade-game-bot'),{code:'arcade_free_limit'});
  await assert.rejects(r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'credits-first',model:'gpt-6-luna'}}),{code:'invalid_route'});
@@ -127,4 +127,38 @@ test('all four public Arcade AI features share the existing quota and Game Bot c
  assert.equal((await call(backend,'claim-arcade-free',env.ROUTING_SHARED_TOKEN,{feature:'arcade-game-bot'})).code,429);
  await r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'paused',model:'gpt-6-luna'}});
  await assert.rejects(r.claimArcadeFree('arcade-game-bot'),{code:'arcade_free_disabled'});
+});
+
+test('Arcade paid fallback tickets are feature-bound, single-use, policy-gated and expiring',async()=>{
+ let timestamp=at;
+ const r=start({now:()=>timestamp});
+ const a=await r.claimArcadeFree('arcade-memory',true);
+ assert.equal(a.ok,true);assert.match(a.fallbackTicket,/^[a-f0-9-]{36}$/);
+ await assert.rejects(r.claimArcadeFallback('arcade-settings',a.fallbackTicket),{code:'invalid_fallback_ticket'});
+ const results=await Promise.allSettled([r.claimArcadeFallback('arcade-memory',a.fallbackTicket),r.claimArcadeFallback('arcade-memory',a.fallbackTicket)]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+ assert.equal(results.filter(x=>x.status==='rejected').length,1);
+ const b=await r.claimArcadeFree('arcade-game-bot',true);
+ await r.save({revision:0,feature:'arcade-game-bot',route:{strategy:'free-only',model:'gpt-6-luna'}});
+ await assert.rejects(r.claimArcadeFallback('arcade-game-bot',b.fallbackTicket),{code:'arcade_fallback_disabled'});
+ assert.deepEqual(await r.claimArcadeFree('arcade-game-bot',true),{ok:true,fallbackTicket:null});
+ const c=await r.claimArcadeFree('arcade-settings',true);
+ timestamp+=60001;
+ await assert.rejects(r.claimArcadeFallback('arcade-settings',c.fallbackTicket),{code:'invalid_fallback_ticket'});
+ const backend=createRoutingHandler({env,getRouting:()=>r});
+ assert.equal((await call(backend,'claim-arcade-fallback',env.ROUTING_SHARED_TOKEN,{feature:'media',ticket:a.fallbackTicket})).code,403);
+ assert.equal((await call(backend,'claim-arcade-fallback',env.ROUTING_TORBOX_TOKEN,{feature:'arcade-memory',ticket:a.fallbackTicket})).code,403);
+});
+test('Arcade fallback reservation preserves the rolling 30-generation cap and consumes a ticket once',async()=>{
+ let timestamp=at;
+ const r=start({now:()=>timestamp});
+ for(let n=0;n<30;n++){
+  const claim=await r.claimArcadeFree('arcade-memory',true);
+  assert.deepEqual(await r.claimArcadeFallback('arcade-memory',claim.fallbackTicket),{ok:true});
+  if(n%4===3)timestamp+=60001;
+ }
+ await assert.rejects(r.claimArcadeFree('arcade-settings',true),{code:'arcade_free_limit'});
+ timestamp+=86400001;
+ const claim=await r.claimArcadeFree('arcade-game-bot',true);
+ assert.deepEqual(await r.claimArcadeFallback('arcade-game-bot',claim.fallbackTicket),{ok:true});
 });

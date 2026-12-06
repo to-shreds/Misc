@@ -28,7 +28,7 @@ export const FEATURES = {
   "arcade-memory": { title: "Arcade Memory setup", client: "shared", choices: shared },
   "arcade-settings": { title: "Arcade game setup", client: "shared", choices: shared },
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: shared },
-  "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-only","paused"] },
+  "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-first","free-only","paused"] },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
   torbox: { title: "TorBox, authenticated AI discovery", client: "torbox", choices: ["free-first", "free-openai", "free-only", "paused"] },
   pongbot: { title: "Pongbot drill generator", client: "local", choices: [...privateText, "free-first", "free-only"] },
@@ -58,7 +58,7 @@ function initial() {
 }
 
 function defaultRoute(feature) {
-  return { strategy: feature === "arcade-game-bot" ? "free-only" : FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0] };
+  return { strategy: FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0] };
 }
 
 function routeFor(state, feature) {
@@ -215,14 +215,38 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
   return {
     async status() { return info((await read()).state, now()); },
     async policy(feature) { return routeFor((await read()).state, feature); },
-    async claimArcadeFree(feature) {
+    async claimArcadeFree(feature, fallbackRequested = false) {
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
+      const ticket = fallbackRequested === true ? randomUUID() : null;
       return change((state, at) => {
-        if (!routeFor(state, feature).order.includes('openrouter')) fail('arcade_free_disabled',503);
-        // Shared rolling quotas across all gateway instances and both setup tasks.
+        const order = routeFor(state, feature).order;
+        if (!order.includes('openrouter')) fail('arcade_free_disabled',503);
         const claims = (state.arcadeFreeClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
         if (claims.length >= 30 || claims.filter(ts => ts > at - 60_000).length >= 4) fail('arcade_free_limit',429);
         state.arcadeFreeClaims = [...claims, at];
+        // Tickets are internal server-to-server, single-use and expire after a minute.
+        // Old clients retain free-only consent and get the original response shape.
+        if (!ticket) return {ok:true};
+        const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
+        const allowed = order.includes('1min');
+        if (allowed) tickets[ticket] = {feature,at};
+        state.arcadeFallbackTickets = tickets;
+        return {ok:true, fallbackTicket:allowed ? ticket : null};
+      });
+    },
+    async claimArcadeFallback(feature, ticket) {
+      if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
+      if (typeof ticket !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ticket)) fail('invalid_fallback_ticket',403);
+      return change((state, at) => {
+        const order = routeFor(state, feature).order;
+        if (!order.includes('openrouter') || !order.includes('1min')) fail('arcade_fallback_disabled',503);
+        const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
+        if (tickets[ticket]?.feature !== feature) fail('invalid_fallback_ticket',403);
+        const paid = (state.arcadePaidClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
+        if (paid.length >= 30) fail('arcade_fallback_limit',429);
+        delete tickets[ticket];
+        state.arcadeFallbackTickets = tickets;
+        state.arcadePaidClaims = [...paid,at];
         return {ok:true};
       });
     },
