@@ -174,3 +174,30 @@ test('shared private feature uses its centrally selected 1min model',async()=>{
  const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+access},body:{task:'media',instruction:'GIF'}},res);
  assert.equal(res.statusCode,200);assert.equal(res.value.model,'qwen3-max');assert.equal(calls[2].attempts[0].model,'qwen3-max');
 });
+
+
+test('diagnostic uses fixed synthetic feature input and verifies the deployed policy before and after',async()=>{
+ const {createDiagnostic}=await import('../api/diagnostic.mjs');
+ const service='fixture-service-token-abcdefghijklmnopqrstuvwxyz';
+ const access='fixture-access-token-abcdefghijklmnopqrstuvwxyz';
+ const events=[];
+ const route={strategy:'1min-only',model:'gpt-6-luna',oneMinModel:'gpt-6-luna',oneMinEffort:'medium',freeModel:'auto',openAIEffort:'default',revision:3,order:['1min']};
+ const handler=createDiagnostic({env:{ROUTING_SERVICE_TOKEN:service,AI_ACCESS_TOKEN:access,ONEMIN_API_KEY:'fixture'},fetcher:async(url,opts)=>{
+  const b=JSON.parse(opts.body);events.push(b.action??'provider');
+  if(b.action==='policy')return Response.json(route);
+  if(b.action==='report'){assert.equal(b.attempts[0].usage.total_tokens,30);return Response.json({ok:true});}
+  assert.equal(b.model,'gpt-6-luna');assert.equal(b.reasoning_effort,'medium');
+  assert.match(b.messages[1].content,/output format to GIF/);
+  return Response.json({model:b.model,choices:[{message:{content:'{"settings":{"outKind":"gif"},"summary":"GIF"}'}}],usage:{total_tokens:30}});
+ }});
+ async function send(body,key=service){const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+key},body},res);return res}
+ assert.equal((await send({action:'test',feature:'media',revision:3},'wrong')).statusCode,401);
+ assert.equal(events.length,0);
+ const read=await send({action:'inspect',features:['media']});assert.equal(read.value.rows[0].route.revision,3);
+ assert.deepEqual(events,['policy']);
+ const result=await send({action:'test',feature:'media',revision:3,instruction:'ignored'});
+ assert.equal(result.statusCode,200);assert.equal(result.value.ok,true);assert.equal(result.value.model,'gpt-6-luna');
+ assert.equal(events.filter(x=>x==='provider').length,1);
+ assert.equal(result.value.result,undefined);
+ assert.equal((await send({action:'test',feature:'media',revision:2})).statusCode,409);
+});
