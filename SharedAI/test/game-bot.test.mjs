@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createGameBotHandler,validatePack} from '../api/game-bot.mjs';
+import {ARCADE_FREE_MODEL} from '../free-router.mjs';
 const env={ROUTING_SERVICE_TOKEN:'routing-fixture',OPENROUTER_API_KEY:'mock-key',ONEMIN_API_KEY:'must-never-use'};
 const body={type:'madlibs',level:'grade2',topic:'animals',consent:true};
 const pack={type:'madlibs',level:'grade2',stories:[{title:'The Zoo',slots:['animal','adjective','food','action'],template:'A {0} wore a {1} hat, ate {2}, and began {3}.'}]};
@@ -18,12 +19,12 @@ test('tokenless free-only route requires consent; rejects chat history and arbit
 test('successful generation only invokes OpenRouter free with zero-price guard and no chat data',async()=>{
  const requests=[];const h=createGameBotHandler({env,fetcher:async(url,opts)=>{const payload=JSON.parse(opts.body);requests.push({url,body:payload});if(url.includes('/api/routing'))return Response.json({ok:true});return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(pack)}}]})}}});
  const r=await call(h);assert.equal(r.code,200);assert.deepEqual(r.data.pack,pack);assert.equal(r.data.reviewRequired,true);
- assert.equal(requests.length,3);assert.equal(requests[0].body.action,'claim-arcade-free');assert.equal(requests[0].body.feature,'arcade-game-bot');assert.equal(requests[2].body.action,'report');assert.equal(requests[1].url,'https://openrouter.ai/api/v1/chat/completions');assert.equal(requests[1].body.model,'openrouter/free');assert.match(requests[1].body.messages[0].content,/Generate 2 short silly stories/);assert.equal(requests[1].body.max_tokens,1600);assert.deepEqual(requests[1].body.reasoning,{effort:'low',exclude:true});assert.deepEqual(requests[1].body.response_format,{type:'json_object'});assert.deepEqual(requests[1].body.provider,{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}});
+ assert.equal(requests.length,3);assert.equal(requests[0].body.action,'claim-arcade-free');assert.equal(requests[0].body.feature,'arcade-game-bot');assert.equal(requests[2].body.action,'report');assert.equal(requests[1].url,'https://openrouter.ai/api/v1/chat/completions');assert.equal(requests[1].body.model,ARCADE_FREE_MODEL);assert.match(requests[1].body.messages[0].content,/Generate 2 short silly stories/);assert.equal(requests[1].body.max_tokens,1600);assert.deepEqual(requests[1].body.reasoning,{effort:'low',exclude:true});assert.deepEqual(requests[1].body.response_format,{type:'json_object'});assert.deepEqual(requests[1].body.provider,{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}});
 });
 test('no paid fallback for missing, rejected or unavailable free key, malformed results and exhausted quota',async()=>{
- for(const [key,reply] of [['',null],['x',{ok:false,status:401}],['x',{ok:false,status:429}],['x',{ok:true,json:async()=>({choices:[{message:{content:'{}'}}]})}]]){
-  let calls=0;const h=createGameBotHandler({env:{...env,OPENROUTER_API_KEY:key},fetcher:async(url)=>{if(url.includes('/api/routing'))return Response.json({ok:true});calls++;return reply}});
-  assert.equal((await call(h)).code,key?502:503);assert.equal(calls,key?1:0)
+ for(const [key,reply] of [['',null],['x',Response.json({error:{code:401}},{status:401})],['x',Response.json({error:{code:429}},{status:429})],['x',{ok:true,json:async()=>({choices:[{message:{content:'{}'}}]})}]]){
+  let calls=0;const h=createGameBotHandler({env:{...env,OPENROUTER_API_KEY:key},fetcher:async(url)=>{if(url.includes('/api/routing'))return Response.json({ok:true});calls++;return reply instanceof Response?reply.clone():reply}});
+  assert.equal((await call(h)).code,key?502:503);assert.equal(calls,key?(reply?.status===429?2:1):0)
  }
 });
 test('strict story and question schema rejects missing, repeated, extra or malformed fields',()=>{
