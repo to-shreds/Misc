@@ -30,10 +30,19 @@ const ORDER = {
   "openai-first": ["openai", "1min"],
   "credits-first": ["1min", "openai"],
   "1min-only": ["1min"],
+  "openai-only": ["openai"],
+  "free-credits-openai": ["openrouter","1min","openai"],
+  "openrouter-openai": ["openrouter","openai"],
+  "credits-openrouter": ["1min","openrouter"],
+  "credits-openrouter-openai": ["1min","openrouter","openai"],
+  "credits-openai-openrouter": ["1min","openai","openrouter"],
+  "openai-openrouter": ["openai","openrouter"],
+  "openai-openrouter-credits": ["openai","openrouter","1min"],
+  "openai-credits-openrouter": ["openai","1min","openrouter"],
   paused: [],
 };
-const shared = ["free-first", "free-openai", "free-only", "openai-first", "credits-first", "1min-only", "paused"];
-const privateText = ["openai-first", "credits-first", "1min-only", "paused"];
+const shared = Object.keys(ORDER);
+const privateText = ["openai-first", "credits-first", "1min-only", "openai-only", "paused"];
 const publicArcade = ["free-first","free-only","paused"];
 export const FEATURES = {
   media: { title: "Media Tools", client: "shared", choices: shared },
@@ -45,8 +54,8 @@ export const FEATURES = {
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: publicArcade },
   "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-first","free-only","paused"] },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
-  torbox: { title: "TorBox, authenticated AI discovery", client: "torbox", choices: ["free-first", "free-openai", "free-only", "paused"] },
-  pongbot: { title: "Pongbot drill generator", client: "local", choices: [...privateText, "free-first", "free-only"] },
+  torbox: { title: "TorBox Web Player", client: "torbox", choices: shared },
+  pongbot: { title: "Pongbot drill generator", client: "local", choices: shared },
   "toolbox-text": { title: "AI Toolbox automatic text chat", client: "local", choices: privateText },
 };
 
@@ -334,6 +343,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     revision: state.revision,
     models: MODELS,
     modelFeatures:Object.fromEntries(PROVIDERS.map(p=>[p,modelFeatures(p)])),
+    strategyOrders:ORDER,
     providerEnabled: providerEnabled(state),
     providerConfigured: { openrouter: !!env.OPENROUTER_API_KEY, "1min": !!env.ONEMIN_API_KEY, openai: !!env.OPENAI_API_KEY },
     features: Object.fromEntries(Object.keys(FEATURES).map(f => {const route=routeFor(state,f);return [f,{ ...FEATURES[f],...route,efforts:{openai:reasoningChoices("openai",route.model),"1min":reasoningChoices("1min",route.oneMinModel)}}];})),
