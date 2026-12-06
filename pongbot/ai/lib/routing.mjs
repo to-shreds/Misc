@@ -11,7 +11,7 @@ const MODEL_RATES = {
 const MODELS = Object.keys(MODEL_RATES);
 const ORDER = {
   "free-first": ["openrouter", "1min"],
-  "free-openai": ["openrouter", "openai", "1min"],
+  "free-openai": ["openrouter", "1min", "openai"],
   "free-only": ["openrouter"],
   "openai-first": ["openai", "1min"],
   "credits-first": ["1min", "openai"],
@@ -30,7 +30,7 @@ export const FEATURES = {
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: shared },
   "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-first","free-only","paused"] },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
-  torbox: { title: "TorBox, authenticated AI discovery", client: "torbox", choices: ["free-first", "free-openai", "free-only", "paused"] },
+  torbox: { title: "TorBox AI discovery", client: "torbox", choices: ["free-first", "free-openai", "free-only", "paused"] },
   pongbot: { title: "Pongbot drill generator", client: "local", choices: [...privateText, "free-first", "free-only"] },
   "toolbox-text": { title: "AI Toolbox automatic text chat", client: "local", choices: privateText },
 };
@@ -247,6 +247,20 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         delete tickets[ticket];
         state.arcadeFallbackTickets = tickets;
         state.arcadePaidClaims = [...paid,at];
+        return {ok:true};
+      });
+    },
+    // Public TorBox is narrowly scoped to title discovery. The trusted gateway
+    // reserves at most one backup per failed search; never allow direct OpenAI
+    // without its original private authorization. Keep its allowance separate
+    // from Arcade and the direct OpenAI dollar ledger.
+    async claimTorboxFallback() {
+      return change((state, at) => {
+        const order = routeFor(state, "torbox").order;
+        if (order[0] !== "openrouter" || !order.includes("1min")) fail("torbox_fallback_disabled",503);
+        const claims = (state.torboxPaidClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
+        if (claims.length >= 30 || claims.filter(ts => ts > at - 60_000).length >= 4) fail("torbox_fallback_limit",429);
+        state.torboxPaidClaims = [...claims,at];
         return {ok:true};
       });
     },

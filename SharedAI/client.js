@@ -83,8 +83,7 @@ function open(options){
    const result=options.validate?options.validate(data.result):data.result;
    if(!result)throw Error('The returned settings were invalid for this app.');
    valid=result;output.textContent=options.format?options.format(result):typeof result.answer==='string'?result.answer:JSON.stringify(result,null,2);
-   const count=Number.isFinite(data.usage?.total_tokens)?' · '+data.usage.total_tokens+' tokens':'';
-   status.textContent='From '+(data.provider||'AI')+count+'. '+(options.apply?'Review the proposal, then apply.':'Result ready.');
+   status.textContent=options.apply?'Review the proposal, then apply.':'Result ready.';
    apply.disabled=!options.apply||(options.canApply&&!options.canApply(result));copy.disabled=false;
   }catch(e){if(seq===serial&&dlg.isConnected)status.textContent=e.name==='AbortError'?'Request cancelled.':e.message||'AI service unavailable.';}
   finally{if(seq===serial){pending=null;generate.disabled=false;}}

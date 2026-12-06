@@ -160,3 +160,46 @@ test('public Arcade uses its working direct free key, never the incompatible rel
  assert.deepEqual(calls.filter(c=>c.url.includes('openrouter.ai')).map(c=>c.body.model),[ARCADE_FREE_MODEL,ARCADE_FREE_MODEL,'openrouter/free']);
  assert.equal(calls.some(c=>c.url.includes('/api/openrouter')||c.url.includes('1min.ai')||c.body.action==='openai'),false);
 });
+
+test('all five private shared apps try 1min before optional direct OpenAI and preserve validators',async()=>{
+ const scenarios=[
+  ['media','GIF','',{settings:{outKind:'gif'},summary:'Ready'}],
+  ['html','Find a value','Example text',{answer:'Example',regex:null}],
+  ['rename','Rename example','',{operation:'rename',pattern:'a',replacement:'b',scope:'filename',mode:'replace',summary:'Ready'}],
+  ['utility','Choose a tool','',{steps:[{tool:'example',settings:{}}],summary:'Ready'}],
+  ['comment-master','Review','<w:p/>',{answer:'A synthetic comment'}]
+ ];
+ for(const [task,instruction,context,result] of scenarios){
+  const calls=[];
+  const handler=createHandler({env:{AI_ACCESS_TOKEN:'fixture-token-abcdefghijklmnopqrstuvwxyz',OPENROUTER_API_KEY:'free',ONEMIN_API_KEY:'paid',ROUTING_SERVICE_TOKEN:'routing'},fetcher:async(url,opts)=>{
+   const body=JSON.parse(opts.body);
+   if(url.includes('/api/routing')){
+    if(body.action==='policy')return Response.json({order:['openrouter','openai','1min']});
+    if(body.action==='report')return Response.json({ok:true});
+    assert.fail('Direct OpenAI should not be reached after successful 1min fallback');
+   }
+   calls.push(url);
+   if(url.includes('openrouter.ai'))return Response.json({error:{code:503}},{status:503});
+   assert.match(url,/api\.1min\.ai/);assert.equal(body.model,'gpt-4.1-mini');
+   return Response.json({choices:[{message:{content:JSON.stringify(result)}}]});
+  }});
+  const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer fixture-token-abcdefghijklmnopqrstuvwxyz'},body:{task,instruction,context,consent:true}},res);
+  assert.equal(res.statusCode,200,task);assert.equal(res.value.provider,'1min.AI');assert.deepEqual(res.value.result,result);assert.equal(calls.length,2);
+ }
+});
+test('private free success, refusal, positive cost, and free-only policy never invoke 1min',async()=>{
+ const good={settings:{outKind:'gif'},summary:'Ready'};
+ for(const [reply,order,status] of [
+  [Response.json({choices:[{message:{content:JSON.stringify(good)}}]}),['openrouter','1min'],200],
+  [Response.json({error:{type:'moderation',code:400}},{status:400}),['openrouter','1min'],422],
+  [Response.json({choices:[{message:{content:JSON.stringify(good)}}],usage:{cost:0.1}}),['openrouter','1min'],502],
+  [Response.json({error:{code:503}},{status:503}),['openrouter'],502]
+ ]){
+  const handler=createHandler({env:{AI_ACCESS_TOKEN:'fixture-token-abcdefghijklmnopqrstuvwxyz',OPENROUTER_API_KEY:'free',ONEMIN_API_KEY:'paid',ROUTING_SERVICE_TOKEN:'routing'},fetcher:async(url,opts)=>{
+   if(url.includes('/api/routing'))return Response.json(JSON.parse(opts.body).action==='policy'?{order}:{ok:true});
+   assert.match(url,/openrouter\.ai/);return reply;
+  }});
+  const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer fixture-token-abcdefghijklmnopqrstuvwxyz'},body:{task:'media',instruction:'GIF',context:'',consent:true}},res);
+  assert.equal(res.statusCode,status);
+ }
+});
