@@ -25,7 +25,58 @@ async function decode(response,free,validate,requestedModel=CREDIT_MODEL){
 
 // Version 2 clients explicitly consent to both providers. All others retain
 // the old free-only contract. The public API never selects OpenAI directly.
-export async function runArcadeGeneration({env,fetcher,rpc,allowFallback,messages,maxTokens,temperature,compactPack=false,freeTimeout=22000,validate}){
+// V3 clients explicitly approve all three providers. The trusted router
+// rechecks the policy and reserves the appropriate quota before each attempt.
+// Direct OpenAI uses the router's monthly budget reservation and paid quota.
+async function runOrderedArcade({env,fetcher,rpc,messages,maxTokens,temperature,compactPack,freeTimeout,validate}){
+ if(!available(env.ROUTING_SERVICE_TOKEN))return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}};
+ let policy;
+ try{policy=await rpc('policy',{},6500);if(!Array.isArray(policy.order)||!Number.isSafeInteger(policy.revision)||policy.order.some(p=>!['openrouter','1min','openai'].includes(p))||new Set(policy.order).size!==policy.order.length)throw Error('invalid_policy');}
+ catch{return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}}}
+ if(!policy.order.length)return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}};
+ const attempts=[];
+ const report=async()=>{if(attempts.length)try{await rpc('report',{attempts},1800)}catch{}};
+ let reason='provider_unavailable',limited=false;
+ for(const provider of policy.order){
+  let model=provider==='openrouter'?ARCADE_FREE_MODEL:provider==='1min'?CREDIT_MODEL:policy.model;
+  try{
+   let result;
+   if(provider==='openai'){
+    const direct=await rpc('openai',{routingVersion:3,revision:policy.revision,input:{messages,maxTokens,effort:'low',format:{type:'json_object'}}},27000);
+    model=direct.model??model;
+    if(direct.truncated)throw Error('invalid_output');
+    const value=validate(parse(direct.text));if(!value)throw Error('invalid_output');
+    result={result:value,model,usage:usageOf(direct.usage)};
+   }else{
+    if(!available(env[provider==='openrouter'?'OPENROUTER_API_KEY':'ONEMIN_API_KEY']))throw Error('provider_authentication');
+    const grant=await rpc('claim-arcade-provider',{routingVersion:3,provider,revision:policy.revision},6500);
+    if(grant.ok!==true)throw Error('invalid_claim');
+    if(provider==='openrouter'){
+     model=typeof grant.freeModel==='string'&&grant.freeModel.endsWith(':free')?grant.freeModel:ARCADE_FREE_MODEL;
+     const response=await arcadeFreeRequest(env,fetcher,{messages,max_tokens:maxTokens,temperature,compactPack},policy.order.length>1?13000:freeTimeout,{primaryTimeout:8000,managedModel:grant.freeModel});
+     result=await decode(response,true,validate,model);
+    }else{
+     model=typeof grant.model==='string'&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(grant.model)?grant.model:CREDIT_MODEL;
+     const effort=grant.effort??'default';
+     const response=await fetcher(CREDIT_URL,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.ONEMIN_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model,messages,max_completion_tokens:maxTokens,store:false,...(effort!=='default'?{reasoning_effort:effort}:model===CREDIT_MODEL?{temperature}:{})}),signal:AbortSignal.timeout(16000)});
+     result=await decode(response,false,validate,model);
+    }
+   }
+   attempts.push({provider,model:result.model,outcome:'success',usage:result.usage});await report();
+   return {status:200,data:{provider:provider==='openrouter'?'OpenRouter':provider==='1min'?'1min.AI':'OpenAI',...result}};
+  }catch(e){
+   if(['arcade_free_limit','arcade_fallback_limit','app_budget_exhausted'].includes(e?.message)){limited=true;reason='rate_limited';}
+   else reason=reasonFor(e);
+   attempts.push({provider,model,outcome:reason});
+   if(terminal.has(reason)||['stale_policy','arcade_consent_or_policy_changed'].includes(e?.message))break;
+  }
+ }
+ await report();
+ return {status:reason==='refused'?422:limited&&reason==='rate_limited'?429:502,data:{error:reason==='refused'?'That request could not be completed. Try a different request.':friendly,reason}};
+}
+
+export async function runArcadeGeneration({env,fetcher,rpc,allowFallback,routingVersion=1,messages,maxTokens,temperature,compactPack=false,freeTimeout=22000,validate}){
+ if(routingVersion===3)return runOrderedArcade({env,fetcher,rpc,messages,maxTokens,temperature,compactPack,freeTimeout,validate});
  if(!available(env.ROUTING_SERVICE_TOKEN)||(!available(env.OPENROUTER_API_KEY)&&!(allowFallback&&available(env.ONEMIN_API_KEY))))
   return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}};
  let claim;
