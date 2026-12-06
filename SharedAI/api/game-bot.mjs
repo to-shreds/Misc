@@ -44,11 +44,11 @@ export function createGameBotHandler({env=process.env,fetcher=fetch,now=Date.now
   if(req.method==='OPTIONS')return res.status(204).end();
   if(req.method!=='POST')return res.status(405).json({error:'Use POST.'});
   let input;try{input=typeof req.body==='string'?JSON.parse(req.body):req.body}catch{return res.status(400).json({error:'Invalid request.'})}
-  const allowFallback=input?.routingVersion===2;
+  const allowFallback=[2,3].includes(input?.routingVersion);
   if(Number(req.headers['content-length'])>2048||!exact(input,allowFallback?['type','level','topic','consent','routingVersion']:['type','level','topic','consent'])||!TYPES.includes(input.type)||!LEVELS.includes(input.level)||!TOPICS.includes(input.topic)||input.consent!==true)return res.status(400).json({error:'Select a game, level and topic, and confirm adult review.'});
   const timestamp=now();while(recent.length&&recent[0]<timestamp-60000)recent.shift();if(recent.length>=5)return res.status(429).json({error:'Too many generation requests. Try again in a minute.'});recent.push(timestamp);
   const rpc=(action,payload={},timeout=6500)=>routingCall(env.ROUTING_SERVICE_TOKEN,action,'arcade-game-bot',payload,timeout,fetcher);
-  const outcome=await runArcadeGeneration({env,fetcher,rpc,allowFallback,messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],maxTokens:1600,temperature:0.5,compactPack:true,freeTimeout:32000,validate:pack=>validatePack(pack,input.type,input.level)?pack:null});
+  const outcome=await runArcadeGeneration({env,fetcher,rpc,allowFallback,routingVersion:input.routingVersion??1,messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],maxTokens:1600,temperature:0.5,compactPack:true,freeTimeout:32000,validate:pack=>validatePack(pack,input.type,input.level)?pack:null});
   if(outcome.status!==200)return res.status(outcome.status).json({error:outcome.data.error,reason:outcome.data.reason});
   return res.status(200).json({provider:outcome.data.provider==='OpenRouter'?'OpenRouter Free':outcome.data.provider,pack:outcome.data.result,reviewRequired:true,model:outcome.data.model,usage:outcome.data.usage});
  }
