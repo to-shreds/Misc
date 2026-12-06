@@ -57,7 +57,7 @@ async function runFeatureTest(routing,body,env,fetcher){
  if(!Object.hasOwn(FEATURES,feature)||!Number.isSafeInteger(body.revision))throw new RoutingError("invalid_feature",400);
  const before=await routing.policy(feature);
  if(before.revision!==body.revision)return {ok:false,reason:"revision_changed",revision:before.revision};
- if(!before.order.length||feature.startsWith("arcade-")&&!before.order.includes("openrouter"))return {ok:false,skipped:true,reason:"disabled",feature};
+ if(!before.order.length)return {ok:false,skipped:true,reason:"disabled",feature};
  const client=FEATURES[feature].client;
  try{
   if(client!=="local")return await remoteDiagnostic(client,{action:"test",feature,revision:body.revision},env,fetcher,105000);
@@ -102,7 +102,7 @@ export function createRoutingHandler({ env = process.env, getRouting = () => pro
       }
       if (body.action === "claim-arcade-free" || body.action === "claim-arcade-fallback") {
         if (client !== "shared" || !["arcade-memory","arcade-settings","arcade-recommendations","arcade-game-bot"].includes(body.feature)) return res.status(403).json({error:"feature_not_allowed"});
-        return res.status(200).json(body.action === "claim-arcade-free" ? await routing.claimArcadeFree(body.feature, body.fallback === true, body.includeModel === true) : await routing.claimArcadeFallback(body.feature, body.ticket, body.includeModel === true));
+        return res.status(200).json(body.action === "claim-arcade-free" ? await routing.claimArcadeFree(body.feature, body.fallback === true, body.includeModel === true, body.ordered === true) : await routing.claimArcadeFallback(body.feature, body.ticket, body.includeModel === true));
       }
       if (body.action === "policy") return res.status(200).json(await routing.policy(body.feature));
       if (body.action === "openai") return res.status(200).json(await routing.openAI(body.feature, body.input));
