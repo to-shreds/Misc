@@ -42,8 +42,8 @@ const ORDER = {
   paused: [],
 };
 const shared = Object.keys(ORDER);
-const privateText = ["openai-first", "credits-first", "1min-only", "openai-only", "paused"];
-const publicArcade = ["free-first","free-only","credits-openrouter","1min-only","paused"];
+const privateText = shared;
+const publicArcade = shared;
 export const FEATURES = {
   media: { title: "Media Tools", client: "shared", choices: shared },
   html: { title: "HTML Toolbox", client: "shared", choices: shared },
@@ -384,15 +384,30 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       }
     },
     async policy(feature) { return routeFor((await read()).state, feature); },
+    // v3 requests use the current ordered policy with an atomic reservation
+    // for each actual provider attempt. The legacy v1/v2 paths remain intact.
+    async claimArcadeProvider(feature, provider, revision) {
+      if(!feature.startsWith("arcade-")||!own(FEATURES,feature)||!["openrouter","1min"].includes(provider))fail("feature_not_allowed",403);
+      return change((state,at)=>{
+        if(!Number.isSafeInteger(revision)||state.revision!==revision)fail("stale_policy",409);
+        const route=routeFor(state,feature);
+        if(!route.order.includes(provider))fail("provider_disabled",503);
+        const key=provider==="openrouter"?"arcadeFreeClaims":"arcadePaidClaims";
+        const claims=(state[key]??[]).filter(ts=>Number.isFinite(ts)&&ts>at-DAY);
+        if(claims.length>=30||claims.filter(ts=>ts>at-60000).length>=4)fail(provider==="openrouter"?"arcade_free_limit":"arcade_fallback_limit",429);
+        state[key]=[...claims,at];
+        return provider==="openrouter"?{ok:true,freeModel:route.freeModel}:{ok:true,model:route.oneMinModel,effort:route.oneMinEffort};
+      });
+    },
     async claimArcadeFree(feature, fallbackRequested = false, includeModel = false, ordered = false) {
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
       const ticket = fallbackRequested === true ? randomUUID() : null;
       return change((state, at) => {
-        const selected=routeFor(state,feature),order=selected.order;
+        const selected=routeFor(state,feature),order=selected.order.filter(p=>p!=="openai");
         // Only the trusted gateway, acting on v2 consent, may request a
         // primary credit reservation. It is subject to the same atomic daily
         // paid cap plus a rolling-minute cap, and never grants direct OpenAI.
-        if(ordered===true&&fallbackRequested===true&&order[0]==="1min"&&ORDER[selected.strategy][0]==="1min"){
+        if(ordered===true&&fallbackRequested===true&&order[0]==="1min"&&ORDER[selected.strategy].filter(p=>p!=="openai")[0]==="1min"){
           const paid=(state.arcadePaidClaims??[]).filter(ts=>Number.isFinite(ts)&&ts>at-DAY);
           if(paid.length<30&&paid.filter(ts=>ts>at-60000).length<4){
             state.arcadePaidClaims=[...paid,at];
@@ -420,7 +435,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
       if (typeof ticket !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ticket)) fail('invalid_fallback_ticket',403);
       return change((state, at) => {
-        const order = routeFor(state, feature).order;
+        const order = routeFor(state, feature).order.filter(p=>p!=="openai");
         if (order[0]!=='openrouter' || !order.includes('1min')) fail('arcade_fallback_disabled',503);
         const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
         if (tickets[ticket]?.feature !== feature) fail('invalid_fallback_ticket',403);
@@ -540,7 +555,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       const other = attempts.filter(a => a?.provider !== "openai");
       if (other.length) await change((state, at) => other.forEach(a => record(state, feature, a, at)));
     },
-    async openAI(feature, input) {
+    async openAI(feature, input, arcadeRevision) {
       if (env.VERCEL_ENV !== "production" || !env.OPENAI_API_KEY) fail("provider_not_configured");
       const id = randomUUID();
       const job = await change((state, at) => {
@@ -552,6 +567,12 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         const micros = 2 * price(route.model, Buffer.byteLength(JSON.stringify(body)) + 2048, body.max_output_tokens);
         if (micros > budget.remainingMicros) fail("app_budget_exhausted", 429);
         if (Object.keys(state.pending).length >= PENDING_LIMIT) fail("routing_busy", 429);
+        if(feature.startsWith("arcade-")){
+          if(!Number.isSafeInteger(arcadeRevision)||arcadeRevision!==state.revision)fail("arcade_consent_or_policy_changed",403);
+          const paid=(state.arcadePaidClaims??[]).filter(ts=>Number.isFinite(ts)&&ts>at-DAY);
+          if(paid.length>=30||paid.filter(ts=>ts>at-60000).length>=4)fail("arcade_fallback_limit",429);
+          state.arcadePaidClaims=[...paid,at];
+        }
         state.pending[id] = { micros, at, month: state.budgetMonth,feature };
         return { body, model: route.model, micros, month:state.budgetMonth };
       });
