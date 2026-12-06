@@ -7,7 +7,7 @@
       "maxDuration": 150
     },
     "api/routing.mjs": {
-      "maxDuration": 45
+      "maxDuration": 150
     }
   }
 }
