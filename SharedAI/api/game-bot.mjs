@@ -50,7 +50,7 @@ export function createGameBotHandler({env=process.env,fetcher=fetch,now=Date.now
   const rpc=(action,payload={},timeout=6500)=>routingCall(env.ROUTING_SERVICE_TOKEN,action,'arcade-game-bot',payload,timeout,fetcher);
   const outcome=await runArcadeGeneration({env,fetcher,rpc,allowFallback,messages:[{role:'system',content:promptFor(input.type,input.level,input.topic)},{role:'user',content:'Generate the reviewed game pack now.'}],maxTokens:1600,temperature:0.5,compactPack:true,freeTimeout:32000,validate:pack=>validatePack(pack,input.type,input.level)?pack:null});
   if(outcome.status!==200)return res.status(outcome.status).json({error:outcome.data.error,reason:outcome.data.reason});
-  return res.status(200).json({provider:outcome.data.provider==='OpenRouter'?'OpenRouter Free':outcome.data.provider,pack:outcome.data.result,reviewRequired:true});
+  return res.status(200).json({provider:outcome.data.provider==='OpenRouter'?'OpenRouter Free':outcome.data.provider,pack:outcome.data.result,reviewRequired:true,model:outcome.data.model,usage:outcome.data.usage});
  }
 }
 export default createGameBotHandler();
