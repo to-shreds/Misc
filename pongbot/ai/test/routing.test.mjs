@@ -180,3 +180,12 @@ test("global provider switches preserve configured routes and deny stale fallbac
   await assert.rejects(r.claimArcadeFree("arcade-memory"),{code:"arcade_free_disabled"});
   await assert.rejects(r.save({revision:0,providerToggle:{provider:"openrouter",enabled:true}}),{code:"stale_policy"});
 });
+
+
+test("provider connection checks are GET only, authenticated, and redact response data",async()=>{
+ const requests=[];const r=makeRouting({store:{},env:{OPENROUTER_API_KEY:"router-secret",ONEMIN_API_KEY:"one-secret",OPENAI_API_KEY:"open-secret"},fetcher:async(url,opts)=>{requests.push({url,method:opts.method,auth:opts.headers.Authorization});return Response.json({data:url.includes("openrouter")?{label:"secret-label"}:[{id:"model"}]});}});
+ for(const provider of ["openrouter","1min","openai"]){const result=await r.checkProvider(provider);assert.equal(result.ok,true);assert.equal(result.result,"authenticated");assert.equal(Object.hasOwn(result,"data"),false);}
+ assert.equal(requests.every(r=>r.method==="GET"),true);assert.equal(requests[1].auth,"Bearer one-secret");assert.equal(requests[2].url,"https://api.openai.com/v1/models");
+ const missing=makeRouting({store:{},env:{},fetcher:async()=>{throw Error("unexpected request")}});assert.equal((await missing.checkProvider("1min")).result,"not_configured");await assert.rejects(missing.checkProvider("invalid"),{code:"invalid_provider"});
+ const denied=makeRouting({store:{},env:{ONEMIN_API_KEY:"test"},fetcher:async()=>Response.json({error:"secret"},{status:401})});assert.equal((await denied.checkProvider("1min")).result,"authentication_rejected");
+});
