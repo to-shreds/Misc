@@ -59,49 +59,58 @@ function redact(raw,key,access){
   return [key,access].filter(Boolean).reduce((s,k)=>s.split(k).join("[redacted]"),String(raw));
 }
 function fileName(s){return String(s||"output").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/^\.+/,"").slice(0,120)||"output"}
-async function automaticChat(body,key,res){
+export async function automaticChat(body,key,res,{getRouting=()=>productionRouting(),fetcher=fetch,env=process.env}={}){
   const maxTokens=body.max_completion_tokens;
-  if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>8192||body.messages.length>80||
+  if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>8192||!Array.isArray(body.messages)||body.messages.length>80||
     !body.messages.every(m=>OBJ(m)&&["system","developer","user","assistant"].includes(m.role)&&typeof m.content==="string")){
     return res.status(400).json({error:"Automatic chat supports text, up to 80 messages and 8192 completion tokens."});
   }
   const messages=body.messages.map(({role,content})=>({role,content}));
+  const compatibleMessages=messages.map(m=>m.role==="developer"?{...m,role:"system"}:m);
   let routing,route=safeRoute("toolbox-text");
-  try{routing=productionRouting();route=await routing.policy("toolbox-text");}
-  catch{if(process.env.VERCEL_ENV==="production" && process.env.BLOB_READ_WRITE_TOKEN)return res.status(503).json({error:"Routing settings are temporarily unavailable."});}
+  try{routing=getRouting();route=await routing.policy("toolbox-text");}
+  catch{if(env.VERCEL_ENV==="production")return res.status(503).json({error:"Routing settings are temporarily unavailable."});}
   const attempts=[];
+  const report=async()=>{if(routing&&attempts.length)await routing.report("toolbox-text",attempts).catch(()=>{});};
   for(const provider of route.order){
+    let model=provider==="openrouter"?(route.freeModel==="auto"||!route.freeModel?"openrouter/free":route.freeModel):provider==="1min"?(route.oneMinModel??"gpt-4.1-mini"):route.model;
     try{
       if(provider==="openai"){
         const result=await routing.openAI("toolbox-text",{messages,maxTokens});
+        await report();
         return res.status(200).json({provider:"OpenAI",model:result.model,usage:result.usage,
           choices:[{index:0,finish_reason:result.truncated?"length":"stop",message:{role:"assistant",content:result.text}}]});
       }
-      const model=route.oneMinModel??"gpt-4.1-mini";
-      // The compatible text endpoint accepts system/user/assistant across providers.
-      const compatibleMessages=messages.map(m=>m.role==="developer"?{...m,role:"system"}:m);
-      const r=await fetch(API+"/openai/v1/chat/completions",{method:"POST",redirect:"error",
-        signal:AbortSignal.timeout(30_000),headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
-        body:JSON.stringify({model,messages:compatibleMessages,max_completion_tokens:maxTokens,stream:false,store:false,...(route.oneMinEffort&&route.oneMinEffort!=="default"?{reasoning_effort:route.oneMinEffort}:{})})});
+      const free=provider==="openrouter",credential=free?env.OPENROUTER_API_KEY:key;
+      if(!credential)throw new RoutingError("provider_authentication",503);
+      const endpoint=free?"https://openrouter.ai/api/v1/chat/completions":API+"/openai/v1/chat/completions";
+      const payload=free?{model,messages:compatibleMessages,max_tokens:maxTokens,stream:false,provider:{max_price:{prompt:0,completion:0,request:0},data_collection:"deny"}}:
+        {model,messages:compatibleMessages,max_completion_tokens:maxTokens,stream:false,store:false,...(route.oneMinEffort&&route.oneMinEffort!=="default"?{reasoning_effort:route.oneMinEffort}:{})};
+      const r=await fetcher(endpoint,{method:"POST",redirect:"error",signal:AbortSignal.timeout(free?18000:30000),headers:{Authorization:"Bearer "+credential,"Content-Type":"application/json"},body:JSON.stringify(payload)});
       const result=JSON.parse(await boundedText(r,MAX_JSON));
-      const refused=result?.choices?.[0]?.message?.refusal||result?.choices?.[0]?.finish_reason==="content_filter"||
+      const choice=result?.choices?.[0];
+      const refused=choice?.message?.refusal||choice?.finish_reason==="content_filter"||
         /content_filter|content_policy|refusal/i.test(String(result?.error?.code??""));
-      attempts.push({provider,model:typeof result?.model==="string"?result.model:model,outcome:refused?"refused":r.ok&&result?.choices?.length?"success":"provider_unavailable",usage:result?.usage});
       if(refused)throw new RoutingError("refused",422);
-      if(r.ok&&result?.choices?.length){
-        if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
-        return res.status(200).json({...result,provider:"1min.AI"});
-      }
+      if(free&&Number(result?.usage?.cost??0)>0)throw new RoutingError("nonzero_free_cost",502);
+      if(!r.ok||result?.error||typeof choice?.message?.content!=="string"||!choice.message.content.trim())throw new RoutingError("provider_unavailable",503);
+      model=typeof result.model==="string"?result.model:model;
+      attempts.push({provider,model,outcome:"success",usage:result.usage});
+      await report();
+      return res.status(200).json({...result,provider:free?"OpenRouter":"1min.AI"});
     }catch(error){
-      if(error instanceof RoutingError&&error.code==="refused"){
-        if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
-        return res.status(422).json({error:"The provider declined the request."});
+      const reason=error instanceof RoutingError?error.code:"provider_unavailable";
+      if(provider!=="openai")attempts.push({provider,model,outcome:reason});
+      if(reason==="refused"||reason==="nonzero_free_cost"){
+        await report();
+        return res.status(reason==="refused"?422:502).json({error:reason==="refused"?"The provider declined the request.":"The free provider returned an unexpected cost."});
       }
     }
   }
-  if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
+  await report();
   return res.status(503).json({error:route.order.length?"Automatic chat providers are unavailable.":"Automatic text chat is paused."});
 }
+
 function mediaType(r){
   const t=(r.headers.get("content-type")||"application/octet-stream").split(";")[0].trim().toLowerCase();
   return /^(image|audio|video)\/[a-z0-9.+-]+$/.test(t)||["application/pdf","application/zip","application/octet-stream","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.presentationml.presentation","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"].includes(t)?t:null;
@@ -150,7 +159,7 @@ export default async function handler(req,res){
   }
   if(req.method==="OPTIONS")return res.status(204).end();
   const key=process.env.ONEMIN_API_KEY,access=process.env.TOOLBOX_ACCESS_TOKEN;
-  const configured=Boolean(key&&access&&access.length>=32);
+  const configured=Boolean(access&&access.length>=32);
   if(req.method==="GET")return res.status(200).json({service:"AI Toolbox",version:VERSION,managedControls:"managed-ai-controls-v1",deployment:process.env.VERCEL_URL??null,configured,maxUploadBytes:MAX_UPLOAD});
   if(req.method!=="POST")return res.status(405).json({error:"POST required."});
   if(!configured)return res.status(503).json({error:"Toolbox backend is not configured."});
@@ -164,10 +173,11 @@ export default async function handler(req,res){
     if(op==="request"){
       const q=requestSpec(args);
       if(q.path==="/openai/v1/chat/completions"&&q.body?.model==="routing-auto")return await automaticChat(q.body,key,res);
+      if(!key)return res.status(503).json({error:"1min.AI is not configured for manual tools."});
       url=API+q.path;kind="provider";
       init={method:q.method,headers:{Accept:"application/json, audio/*, image/*, video/*, application/octet-stream",...(q.compat?{Authorization:"Bearer "+key}:{"API-KEY":key})}};
       if(q.body){init.headers["Content-Type"]="application/json";init.body=JSON.stringify(q.body)}
-    }else if(op==="upload"){url=API+"/api/assets";kind="provider";init={method:"POST",headers:{"API-KEY":key},body:uploadForm(args)}}
+    }else if(op==="upload"){if(!key)return res.status(503).json({error:"1min.AI is not configured for uploads."});url=API+"/api/assets";kind="provider";init={method:"POST",headers:{"API-KEY":key},body:uploadForm(args)}}
     else if(op==="readDocs"&&docPath(args.path)){url=DOCS+args.path;kind="docs";init={method:"GET",headers:{Accept:"text/html, application/xml, text/xml"}}}
     else if(op==="download"&&permittedUrl(args.url)){url=args.url;kind="download";init={method:"GET"}}
     else throw Error("Operation or destination not allowed.");
