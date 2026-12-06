@@ -29,13 +29,39 @@ export async function runArcadeGeneration({env,fetcher,rpc,allowFallback,message
  if(!available(env.ROUTING_SERVICE_TOKEN)||(!available(env.OPENROUTER_API_KEY)&&!(allowFallback&&available(env.ONEMIN_API_KEY))))
   return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}};
  let claim;
- try{claim=await rpc('claim-arcade-free',{...(allowFallback?{fallback:true}:{}),includeModel:true},6500);if(claim.ok!==true)throw Error('invalid_claim')}
- catch(e){const limited=e.message==='arcade_free_limit';return {status:limited?429:503,data:{error:limited?'AI has reached its request limit. Try later.':'AI is temporarily unavailable. Regular games still work.'}}}
- const ticket=allowFallback&&typeof claim.fallbackTicket==='string'&&available(env.ONEMIN_API_KEY)?claim.fallbackTicket:null;
- const requestedFree=typeof claim.freeModel==='string'&&claim.freeModel.endsWith(':free')?claim.freeModel:ARCADE_FREE_MODEL;
+ try{claim=await rpc('claim-arcade-free',{...(allowFallback?{fallback:true,ordered:true}:{}),includeModel:true},6500);if(claim.ok!==true)throw Error('invalid_claim')}
+ catch(e){const limited=['arcade_free_limit','arcade_fallback_limit'].includes(e.message);return {status:limited?429:503,data:{error:limited?'AI has reached its request limit. Try later.':'AI is temporarily unavailable. Regular games still work.'}}}
+ let ticket=allowFallback&&typeof claim.fallbackTicket==='string'&&available(env.ONEMIN_API_KEY)?claim.fallbackTicket:null;
+ let requestedFree=typeof claim.freeModel==='string'&&claim.freeModel.endsWith(':free')?claim.freeModel:ARCADE_FREE_MODEL;
  const attempts=[];
  const report=async()=>{if(attempts.length)try{await rpc('report',{attempts},1800)}catch{}};
  let reason='provider_authentication';
+ const failure=()=>({status:reason==='refused'?422:502,data:{error:reason==='refused'?'That request could not be completed. Try a different request.':friendly,reason}});
+ // Paid-first requires an explicit ordered reservation from the trusted
+ // router and v2 consent. Never infer authorization from a client field.
+ async function paidAttempt(grant){
+  const model=typeof grant.model==='string'&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(grant.model)?grant.model:CREDIT_MODEL;
+  const effort=typeof grant.effort==='string'?grant.effort:'default';
+  try{
+   if(!available(env.ONEMIN_API_KEY))throw Error('provider_authentication');
+   const response=await fetcher(CREDIT_URL,{method:'POST',redirect:'error',
+    headers:{Authorization:'Bearer '+env.ONEMIN_API_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({model,messages,max_completion_tokens:maxTokens,store:false,...(effort!=='default'?{reasoning_effort:effort}:model===CREDIT_MODEL?{temperature}:{})}),signal:AbortSignal.timeout(16000)});
+   const result=await decode(response,false,validate,model);
+   attempts.push({provider:'1min',model:result.model,outcome:'success',usage:result.usage});await report();
+   return {status:200,data:{provider:'1min.AI',...result}};
+  }catch(e){reason=reasonFor(e);attempts.push({provider:'1min',model,outcome:reason});return null;}
+ }
+ if(claim.primaryPaid===true){
+  if(!allowFallback){return {status:503,data:{error:'AI is temporarily unavailable. Regular games still work.'}};}
+  const result=await paidAttempt(claim);if(result)return result;
+  if(terminal.has(reason)||claim.freeFallback!==true){await report();return failure();}
+  // Recheck and reserve free capacity under the current policy. Do not ask
+  // for a paid fallback ticket: a paid attempt already occurred.
+  try{claim=await rpc('claim-arcade-free',{includeModel:true},4500);if(claim.ok!==true||claim.primaryPaid===true)throw Error('invalid_claim');}
+  catch{await report();return failure();}
+  ticket=null;requestedFree=typeof claim.freeModel==='string'&&claim.freeModel.endsWith(':free')?claim.freeModel:ARCADE_FREE_MODEL;
+ }
  try{
   if(!available(env.OPENROUTER_API_KEY))throw Error('provider_authentication');
   const response=await arcadeFreeRequest(env,fetcher,{messages,max_tokens:maxTokens,temperature,compactPack},ticket?13000:freeTimeout,{primaryTimeout:ticket?8000:12000,managedModel:claim.freeModel});
@@ -46,17 +72,10 @@ export async function runArcadeGeneration({env,fetcher,rpc,allowFallback,message
  if(ticket&&!terminal.has(reason)){
   // Recheck the current routing policy and atomically consume the ticket
   // before sending any credit-bearing request. Never retry a paid attempt.
-  let permitted=false,model=CREDIT_MODEL,effort='default';
-  try{const claim=await rpc('claim-arcade-fallback',{ticket,includeModel:true},4500);permitted=claim.ok===true;if(typeof claim.model==='string'&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(claim.model))model=claim.model;if(typeof claim.effort==='string')effort=claim.effort;}catch{}
-  if(permitted){
-   try{
-    const response=await fetcher(CREDIT_URL,{method:'POST',redirect:'error',
-      headers:{Authorization:'Bearer '+env.ONEMIN_API_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({model,messages,max_completion_tokens:maxTokens,store:false,...(effort!=='default'?{reasoning_effort:effort}:model===CREDIT_MODEL?{temperature}:{})}),signal:AbortSignal.timeout(16000)});
-    const result=await decode(response,false,validate,model);
-    attempts.push({provider:'1min',model:result.model,outcome:'success',usage:result.usage});await report();
-    return {status:200,data:{provider:'1min.AI',...result}};
-   }catch(e){reason=reasonFor(e);attempts.push({provider:'1min',model,outcome:reason});}
+  let grant;
+  try{grant=await rpc('claim-arcade-fallback',{ticket,includeModel:true},4500);}catch{}
+  if(grant?.ok===true){
+   const result=await paidAttempt(grant);if(result)return result;
   }
  }
  await report();
