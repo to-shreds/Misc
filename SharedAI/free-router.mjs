@@ -21,7 +21,7 @@ export async function freeRequest(env,fetcher,body,timeout,{retryDirectAuth=fals
 // zero-price routing. This does not promise zero retention.
 export const ARCADE_FREE_MODEL='baidu/ernie-5.5-flash-preview:free';
 
-export async function arcadeFreeRequest(env,fetcher,body,timeout){
+export async function arcadeFreeRequest(env,fetcher,body,timeout,{primaryTimeout=12000}={}){
   if(typeof env.OPENROUTER_API_KEY!=='string'||!env.OPENROUTER_API_KEY.trim())throw Error('provider_authentication');
   const deadline=AbortSignal.timeout(timeout);
   const request=(model,signal)=>fetcher('https://openrouter.ai/api/v1/chat/completions',{
@@ -35,12 +35,12 @@ export async function arcadeFreeRequest(env,fetcher,body,timeout){
   // Prefer the free text model that passed real structured-output latency
   // checks. Keep one free-router fallback inside the same request deadline.
   let first;
-  try{first=await request(ARCADE_FREE_MODEL,AbortSignal.any([deadline,AbortSignal.timeout(Math.min(timeout,12000))]));}
+  try{first=await request(ARCADE_FREE_MODEL,AbortSignal.any([deadline,AbortSignal.timeout(Math.min(timeout,primaryTimeout))]));}
   catch(error){if(deadline.aborted||!['TimeoutError','AbortError'].includes(error.name))throw error;return request('openrouter/free',deadline);}
   if(![404,429,500,502,503,504].includes(first.status)||deadline.aborted)return first;
   // Never bypass a moderation refusal or a nonzero-price guard.
   const error=await first.clone().json().catch(()=>null);
-  if(/content_filter|content_policy|refusal/i.test(String(error?.error?.code??''))||error?.error?.code==='nonzero_free_cost'||Number(error?.usage?.cost)>0)return first;
+  if(/content_filter|content_policy|refusal|moderation|safety/i.test(String(error?.error?.code??''))||error?.choices?.[0]?.message?.refusal||error?.choices?.[0]?.finish_reason==='content_filter'||error?.error?.code==='nonzero_free_cost'||Number(error?.usage?.cost)>0)return first;
   await first.body?.cancel();
   return request('openrouter/free',deadline);
 }
