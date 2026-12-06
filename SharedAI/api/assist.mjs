@@ -173,15 +173,15 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
    }});
    return res.status(outcome.status).json(outcome.data);
   }
-  let order=['openrouter','1min'];
-  if(token){try{order=(await rpc('policy')).order;}catch{return res.status(503).json({error:'AI routing settings are temporarily unavailable.'});}}
+  let order=['openrouter','1min'],oneMinModel=ROUTERS[1].model;
+  if(token){try{const policy=await rpc('policy');order=policy.order;oneMinModel=policy.oneMinModel??oneMinModel;}catch{return res.status(503).json({error:'AI routing settings are temporarily unavailable.'});}}
   if(!Array.isArray(order)||!order.length)return res.status(503).json({error:'AI is paused for this feature.'});
   const attempts=[];
   const report=()=>token?rpc('report',{attempts},1800).catch(()=>{}):Promise.resolve();
   for(const provider of order){
    const local=ROUTERS[provider==='openrouter'?0:1];
    if(provider!=='openai'&&!env[local.key]&&!(provider==='openrouter'&&env.ROUTING_FREE_TOKEN))continue;
-   let model=provider==='openai'?null:local.model;
+   let model=provider==='openai'?null:provider==='1min'?oneMinModel:local.model;
    try{
     let output,rawUsage;
     if(provider==='openai'){
@@ -190,8 +190,8 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
     }else{
      const free=provider==='openrouter';
      const timeout=order.length>2?16000:22000;
-     const body={model,messages,max_tokens:maxTokens,temperature:0.1,
-      ...(free?{provider:{max_price:{prompt:0,completion:0}}}:{store:false})};
+     const body={model,messages,
+      ...(free?{max_tokens:maxTokens,temperature:0.1,provider:{max_price:{prompt:0,completion:0}}}:{max_completion_tokens:maxTokens,store:false,...(model==='gpt-4.1-mini'?{temperature:0.1}:{})})};
      const response=free?await freeRequest(env,fetcher,body,timeout):await fetcher(local.url,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+env[local.key]},
       body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
