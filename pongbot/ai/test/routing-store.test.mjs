@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createBlobRoutingStore } from "../lib/routing-store.mjs";
 import { makeRouting } from "../lib/routing.mjs";
 import { BlobPreconditionFailedError } from "@vercel/blob";
@@ -50,4 +51,15 @@ test("CAS conflict retries with latest body without erasing policy or usage",asy
   assert.equal(state.arcadeFreeClaims.length,1);
   await assert.rejects(routing.claimArcadeFree("arcade-game-bot"),{code:"arcade_free_disabled"});
   assert.equal(writes,2);
+});
+
+test("production weak ETag is normalized only after verifying the exact body hash", async()=>{
+ const tag='"'+createHash("md5").update(JSON.stringify(payload)).digest("hex")+'"';
+ let conditional;
+ const store=createBlobRoutingStore("fixture",{get:async()=>response(payload,"W/"+tag),put:async(_p,_b,o)=>{conditional=o.ifMatch}});
+ const read=await store.read();assert.equal(read.etag,tag);assert.deepEqual(read.state,payload);
+ assert.equal(await store.write(payload,read.etag),true);assert.equal(conditional,tag);
+ for(const wrong of ['W/"00000000000000000000000000000000"','W/"opaque"']){
+  await assert.rejects(createBlobRoutingStore("fixture",{get:async()=>response(payload,wrong)}).read(),{code:"storage_invalid"});
+ }
 });

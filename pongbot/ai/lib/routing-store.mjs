@@ -1,4 +1,5 @@
 import { get, put, BlobNotFoundError, BlobPreconditionFailedError } from "@vercel/blob";
+import { createHash } from "node:crypto";
 import { makeRouting, RoutingError } from "./routing.mjs";
 
 const PATH = "routing/production-v1.json";
@@ -22,7 +23,19 @@ export function createBlobRoutingStore(token, sdk = {get, put}) {
       if (!blob?.stream || typeof etag !== "string" || !etag.trim() || blob.statusCode !== 200) {
         throw new RoutingError("storage_invalid");
       }
-      return { state: await new Response(blob.stream).json(), etag };
+      const bytes = Buffer.from(await new Response(blob.stream).arrayBuffer());
+      // The private get endpoint can emit a weak HTTP ETag (W/"<md5>"),
+      // whereas Blob writes require the strong content tag. Only normalize
+      // after verifying the exact downloaded bytes match that checksum.
+      let writeTag = etag;
+      if (etag.startsWith("W/")) {
+        const match = /^W\/"([a-f0-9]{32})"$/.exec(etag);
+        if (!match || createHash("md5").update(bytes).digest("hex") !== match[1]) {
+          throw new RoutingError("storage_invalid");
+        }
+        writeTag = etag.slice(2);
+      }
+      return { state: JSON.parse(bytes.toString("utf8")), etag: writeTag };
     },
     async write(state, etag) {
       try {
