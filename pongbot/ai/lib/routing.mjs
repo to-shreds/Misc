@@ -9,6 +9,8 @@ const MODEL_RATES = {
   "gpt-6.2-sol": { input: 2.00, output: 10.00 },
 };
 const MODELS = Object.keys(MODEL_RATES);
+const PROVIDERS = ["openrouter", "1min", "openai"];
+const providerEnabled = state => Object.fromEntries(PROVIDERS.map(p=>[p,!(state.disabledProviders??[]).includes(p)]));
 const ORDER = {
   "free-first": ["openrouter", "1min"],
   "free-openai": ["openrouter", "openai", "1min"],
@@ -64,7 +66,8 @@ function defaultRoute(feature) {
 function routeFor(state, feature) {
   if (!own(FEATURES, feature)) fail("unknown_feature", 400);
   const route = state.routes[feature] ?? defaultRoute(feature);
-  return { ...route, order: ORDER[route.strategy], revision: state.revision };
+  const enabled = providerEnabled(state);
+  return { ...route, order: ORDER[route.strategy].filter(p=>enabled[p]), revision: state.revision };
 }
 
 export function safeRoute(feature) {
@@ -204,6 +207,8 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     version: ROUTING_VERSION,
     revision: state.revision,
     models: MODELS,
+    providerEnabled: providerEnabled(state),
+    providerConfigured: { openrouter: !!env.OPENROUTER_API_KEY, "1min": !!env.ONEMIN_API_KEY, openai: !!env.OPENAI_API_KEY },
     features: Object.fromEntries(Object.keys(FEATURES).map(f => [f, { ...FEATURES[f], ...routeFor(state, f) }])),
     history: state.history,
     budget: descriptor(state, at, credential),
@@ -253,7 +258,13 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     async save(request) {
       return change((state, at) => {
         if (request.revision !== state.revision) fail("stale_policy", 409);
-        if (request.grant !== undefined) applyGrant(state, request.grant, at, credential);
+        if (request.providerToggle !== undefined) {
+          const p = request.providerToggle;
+          if (!plain(p) || !PROVIDERS.includes(p.provider) || typeof p.enabled !== "boolean" || request.grant !== undefined || request.feature !== undefined || request.route !== undefined || request.rollback !== undefined) fail("invalid_provider_toggle",400);
+          const disabled = new Set(state.disabledProviders ?? []);
+          if(p.enabled) disabled.delete(p.provider); else disabled.add(p.provider);
+          state.disabledProviders = PROVIDERS.filter(x=>disabled.has(x));
+        } else if (request.grant !== undefined) applyGrant(state, request.grant, at, credential);
         else {
           const feature = request.feature;
           if (!own(FEATURES, feature)) fail("unknown_feature", 400);
