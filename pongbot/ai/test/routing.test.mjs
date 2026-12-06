@@ -162,3 +162,36 @@ test('Arcade fallback reservation preserves the rolling 30-generation cap and co
  const claim=await r.claimArcadeFree('arcade-game-bot',true);
  assert.deepEqual(await r.claimArcadeFallback('arcade-game-bot',claim.fallbackTicket),{ok:true});
 });
+
+test('every free-first automatic route tries 1min before direct OpenAI; explicit free-only and paid-first choices stay intact',async()=>{
+ const r=start();
+ for(const feature of ['media','html','rename','utility','arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot','comment-master','torbox'])assert.deepEqual((await r.policy(feature)).order,['openrouter','1min']);
+ for(const feature of ['media','html','rename','utility','comment-master','torbox']){
+  const revision=(await r.status()).revision;
+  await r.save({revision,feature,route:{strategy:'free-openai',model:'gpt-6-luna'}});
+  assert.deepEqual((await r.policy(feature)).order,['openrouter','1min','openai']);
+ }
+ assert.deepEqual((await r.policy('pongbot')).order,['openai','1min']);
+ assert.deepEqual((await r.policy('toolbox-text')).order,['openai','1min']);
+ await r.save({revision:(await r.status()).revision,feature:'media',route:{strategy:'free-only',model:'gpt-6-luna'}});
+ assert.deepEqual((await r.policy('media')).order,['openrouter']);
+});
+test('public TorBox backup uses its own atomic rolling allowance and obeys pause and client scopes',async()=>{
+ let timestamp=at;const store=memoryStore();
+ const a=start({store,now:()=>timestamp}),b=start({store,now:()=>timestamp});
+ const batch=await Promise.allSettled(Array.from({length:5},(_,i)=>(i%2?a:b).claimTorboxFallback()));
+ assert.equal(batch.filter(x=>x.status==='fulfilled').length,4);
+ assert.equal(batch.filter(x=>x.status==='rejected').length,1);
+ // This allowance is independent of Arcade's existing request cap.
+ assert.deepEqual(await a.claimArcadeFree('arcade-memory'),{ok:true});
+ for(let n=4;n<30;n++){if(n%4===0)timestamp+=60_001;await a.claimTorboxFallback();}
+ await assert.rejects(b.claimTorboxFallback(),{code:'torbox_fallback_limit'});
+ timestamp+=86_400_001;await b.claimTorboxFallback();
+ const backend=createRoutingHandler({env,getRouting:()=>a});
+ assert.equal((await call(backend,'claim-torbox-fallback',env.ROUTING_SHARED_TOKEN,{feature:'media'})).code,403);
+ assert.equal((await call(backend,'claim-torbox-fallback',env.ROUTING_TORBOX_TOKEN,{feature:'torbox'})).code,200);
+ await a.save({revision:0,feature:'torbox',route:{strategy:'free-only',model:'gpt-6-luna'}});
+ await assert.rejects(b.claimTorboxFallback(),{code:'torbox_fallback_disabled'});
+ await a.save({revision:1,feature:'torbox',route:{strategy:'paused',model:'gpt-6-luna'}});
+ await assert.rejects(b.claimTorboxFallback(),{code:'torbox_fallback_disabled'});
+});
