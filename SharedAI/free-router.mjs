@@ -13,3 +13,18 @@ export async function freeRequest(env,fetcher,body,timeout,{retryDirectAuth=fals
   return fetcher('https://openrouter.ai/api/v1/chat/completions',{method:'POST',redirect:'error',signal,
     headers:{Authorization:'Bearer '+env.OPENROUTER_API_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
 }
+
+// Public Arcade contains only consented game setup instructions, bounded game
+// title catalogs, and synthetic game pack requests. The relay's childSafe
+// option also requires ZDR, for which no free text generator was available.
+// Use the server's own free key, deny training-data collection, and enforce
+// zero-price routing. This does not promise zero retention.
+export async function arcadeFreeRequest(env,fetcher,body,timeout){
+  if(typeof env.OPENROUTER_API_KEY!=='string'||!env.OPENROUTER_API_KEY.trim())throw Error('provider_authentication');
+  return fetcher('https://openrouter.ai/api/v1/chat/completions',{
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(timeout),
+    headers:{Authorization:'Bearer '+env.OPENROUTER_API_KEY,'Content-Type':'application/json'},
+    body:JSON.stringify({model:'openrouter/free',messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,
+      provider:{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}}})
+  });
+}

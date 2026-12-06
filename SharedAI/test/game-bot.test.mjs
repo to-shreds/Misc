@@ -15,10 +15,10 @@ test('tokenless free-only route requires consent; rejects chat history and arbit
  assert.equal((await call(h,{headers:{origin:'https://evil.example'}})).code,403);
  assert.equal(calls,0);
 });
-test('successful generation only invokes OpenRouter free with zero-price guard and no retained chat',async()=>{
+test('successful generation only invokes OpenRouter free with zero-price guard and no chat data',async()=>{
  const requests=[];const h=createGameBotHandler({env,fetcher:async(url,opts)=>{const payload=JSON.parse(opts.body);requests.push({url,body:payload});if(url.includes('/api/routing'))return Response.json({ok:true});return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify(pack)}}]})}}});
  const r=await call(h);assert.equal(r.code,200);assert.deepEqual(r.data.pack,pack);assert.equal(r.data.reviewRequired,true);
- assert.equal(requests.length,3);assert.equal(requests[0].body.action,'claim-arcade-free');assert.equal(requests[0].body.feature,'arcade-game-bot');assert.equal(requests[2].body.action,'report');assert.equal(requests[1].url,'https://openrouter.ai/api/v1/chat/completions');assert.equal(requests[1].body.model,'openrouter/free');assert.deepEqual(requests[1].body.provider,{allow_fallbacks:false,data_collection:'deny',zdr:true,max_price:{prompt:0,completion:0}});
+ assert.equal(requests.length,3);assert.equal(requests[0].body.action,'claim-arcade-free');assert.equal(requests[0].body.feature,'arcade-game-bot');assert.equal(requests[2].body.action,'report');assert.equal(requests[1].url,'https://openrouter.ai/api/v1/chat/completions');assert.equal(requests[1].body.model,'openrouter/free');assert.deepEqual(requests[1].body.provider,{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}});
 });
 test('no paid fallback for missing, rejected or unavailable free key, malformed results and exhausted quota',async()=>{
  for(const [key,reply] of [['',null],['x',{ok:false,status:401}],['x',{ok:false,status:429}],['x',{ok:true,json:async()=>({choices:[{message:{content:'{}'}}]})}]]){

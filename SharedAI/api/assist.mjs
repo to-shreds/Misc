@@ -1,4 +1,4 @@
-import { freeRequest } from "../free-router.mjs";
+import { freeRequest, arcadeFreeRequest } from "../free-router.mjs";
 import { routingCall } from "../lib-routing.mjs";
 import {createHash,timingSafeEqual} from 'node:crypto';
 
@@ -140,7 +140,7 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
   let order=['openrouter','1min'];
   if(arcadePublic){
    // Public Arcade requests never enter the general paid-provider routing loop.
-   if(!token||(!env.OPENROUTER_API_KEY&&!env.ROUTING_FREE_TOKEN))return res.status(503).json({error:'Free Arcade AI is unavailable. Regular games still work.'});
+   if(!token||!env.OPENROUTER_API_KEY?.trim())return res.status(503).json({error:'Free Arcade AI is unavailable. Regular games still work.'});
    try{const claim=await rpc('claim-arcade-free',{},6500);if(claim.ok!==true)throw Error('invalid_claim');}
    catch(e){return res.status(e.message==='arcade_free_limit'?429:503).json({error:e.message==='arcade_free_limit'?'Free Arcade AI has reached its request limit. Try later or use the regular controls.':'Free Arcade AI is temporarily unavailable. Regular games still work.'});}
    order=['openrouter'];
@@ -167,8 +167,8 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
      const free=provider==='openrouter';
      const timeout=order.length>2?16000:22000;
      const body={model,messages,max_tokens:maxTokens,temperature:0.1,
-      ...(free?{provider:{max_price:{prompt:0,completion:0},...(arcadePublic?{allow_fallbacks:false,data_collection:'deny',zdr:true}:{})}}:{store:false})};
-     const response=free?await freeRequest(env,fetcher,body,timeout,{retryDirectAuth:arcadePublic}):await fetcher(local.url,{method:'POST',redirect:'error',
+      ...(free?{provider:{max_price:{prompt:0,completion:0}}}:{store:false})};
+     const response=free?await (arcadePublic?arcadeFreeRequest:freeRequest)(env,fetcher,body,timeout):await fetcher(local.url,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json',Authorization:'Bearer '+env[local.key]},
       body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
      const json=await response.json();

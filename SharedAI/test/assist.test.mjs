@@ -106,7 +106,7 @@ test('tokenless Arcade setup is free-only, consent-gated and requires a durable 
   }
   assert.match(url,/openrouter\.ai/);
   assert.equal(body.model,'openrouter/free');assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
-  assert.equal(body.provider.zdr,true);assert.equal(body.provider.data_collection,'deny');
+  assert.equal(body.provider.zdr,undefined);assert.equal(body.provider.allow_fallbacks,true);assert.equal(body.provider.data_collection,'deny');
   return Response.json({choices:[{message:{content:invalid?'invalid':JSON.stringify(sample)}}]});
  };
  const handler=createHandler({env,fetcher,arcadePublic:true});
@@ -141,19 +141,21 @@ test('public recommendations accept a real bounded catalog with no credential an
  assert.equal(calls.some(c=>c.url.includes('1min.ai')||c.body.action==='openai'),false);
  const before=calls.length;assert.equal((await send({...body,context:'x'.repeat(100001)})).statusCode,400);assert.equal(calls.length,before);
 });
-test('public route tries a second configured free credential only on relay authentication rejection',async()=>{
+test('public Arcade uses its working direct free key, never the incompatible relay or paid providers',async()=>{
  const env={OPENROUTER_API_KEY:'direct-fixture',ROUTING_FREE_TOKEN:'relay-fixture',ROUTING_SERVICE_TOKEN:'routing-fixture',ONEMIN_API_KEY:'never'};
- const calls=[];let code=401;
+ const calls=[];let code=200;
  const handler=createHandler({env,arcadePublic:true,fetcher:async(url,opts)=>{
   const body=JSON.parse(opts.body);calls.push({url,body});
   if(url.includes('/api/routing'))return Response.json({ok:true});
-  if(url.includes('/api/openrouter'))return Response.json({error:'unauthorized'},{status:code});
-  assert.equal(body.model,'openrouter/free');assert.equal(body.provider.zdr,true);assert.deepEqual(body.provider.max_price,{prompt:0,completion:0});
-  return Response.json({choices:[{message:{content:JSON.stringify(sample)}}]});
+  assert.equal(url,'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(opts.headers.Authorization,'Bearer direct-fixture');
+  assert.equal(body.model,'openrouter/free');assert.deepEqual(body.provider,{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}});
+  if(code!==200)return Response.json({error:{code}},{status:code});
+  return Response.json({choices:[{message:{content:JSON.stringify(sample)}}],usage:{cost:0}});
  }});
  async function send(){const res=mockRes();await handler({method:'POST',headers:{origin:'https://to-shreds.github.io'},body:{task:'arcade-memory',instruction:'setup',context:'',consent:true}},res);return res;}
  assert.equal((await send()).statusCode,200);
- assert.equal(calls.filter(c=>c.url.includes('openrouter.ai')).length,1);
  code=429;const r=await send();assert.equal(r.statusCode,502);assert.equal(r.value.reason,'rate_limited');
- assert.equal(calls.filter(c=>c.url.includes('openrouter.ai')).length,1);
+ assert.equal(calls.filter(c=>c.url.includes('openrouter.ai')).length,2);
+ assert.equal(calls.some(c=>c.url.includes('/api/openrouter')||c.url.includes('1min.ai')||c.body.action==='openai'),false);
 });
