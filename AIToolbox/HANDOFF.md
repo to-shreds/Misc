@@ -1,5 +1,9 @@
 # AI Toolbox handoff
 
+## Automatic text: all three provider choices (2026-12-06 UTC)
+
+Automatic AI Toolbox supports real OpenRouter free, 1min.AI, and direct OpenAI adapters in any selected order through Project Manager v10. Router production `dpl_CScRc1epzFdKCN5a38Vi4J1jRuvw` READY and serving production; source `to-shreds/Misc` commit `9b1dae8a773dccf5d826844d097a2bd01b52f074`. Direct OpenRouter uses zero-price guard, terminal refusal protection and independent server credential, and reports usage without counting it against the 1min wallet. Browser UI source `133f453629347c50e9350fc4f732dee129b32016`; [web verification](https://github.com/to-shreds/Misc/actions/runs/47673878173) and [Pages](https://github.com/to-shreds/Misc/actions/runs/47673877104) succeeded. Router 35 tests passed including actual mocked three-adapter sequences. Manual/provider-specific jobs and Android backup remain unchanged. No saved priorities, keys, paid inference or real authenticated test changed/performed.
+
 ## Current state
 Browser version is primary per user request. GitHub Pages: https://to-shreds.github.io/Misc/AIToolbox/web/ (also root redirect at AIToolbox/). Existing optional Android APK v0.2.0 remains available in ChatGPT File Library /AIToolbox-0.2.0.apk and GitHub Actions run 46538616669. Canonical UI AIToolbox/web/index.html supports both browser and native bridge. The main app launcher lists the site (to-shreds/all index updated).
 
