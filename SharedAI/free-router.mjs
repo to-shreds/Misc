@@ -5,7 +5,7 @@ export async function freeRequest(env,fetcher,body,timeout,{retryDirectAuth=fals
   if(relay){
     const response=await fetcher(FREE_RELAY,{method:'POST',redirect:'error',signal,
       headers:{Authorization:'Bearer '+relay,'Content-Type':'application/json'},
-      body:JSON.stringify({messages:body.messages,maxTokens:body.max_tokens,temperature:body.temperature,childSafe:body.provider?.zdr===true})});
+      body:JSON.stringify({messages:body.messages,maxTokens:body.max_tokens,temperature:body.temperature,childSafe:body.provider?.zdr===true,...(typeof body.model==='string'&&body.model.endsWith(':free')?{model:body.model}:{})})});
     // Only credential rejection, never refusal or provider rate limits; at most one other zero-price request.
     if(!retryDirectAuth||response.status!==401||!env.OPENROUTER_API_KEY)return response;
     await response.body?.cancel();
@@ -21,7 +21,7 @@ export async function freeRequest(env,fetcher,body,timeout,{retryDirectAuth=fals
 // zero-price routing. This does not promise zero retention.
 export const ARCADE_FREE_MODEL='baidu/ernie-5.5-flash-preview:free';
 
-export async function arcadeFreeRequest(env,fetcher,body,timeout,{primaryTimeout=12000}={}){
+export async function arcadeFreeRequest(env,fetcher,body,timeout,{primaryTimeout=12000,managedModel='auto'}={}){
   if(typeof env.OPENROUTER_API_KEY!=='string'||!env.OPENROUTER_API_KEY.trim())throw Error('provider_authentication');
   const deadline=AbortSignal.timeout(timeout);
   const request=(model,signal)=>fetcher('https://openrouter.ai/api/v1/chat/completions',{
@@ -34,6 +34,8 @@ export async function arcadeFreeRequest(env,fetcher,body,timeout,{primaryTimeout
   // The general free router intermittently selected stalled providers.
   // Prefer the free text model that passed real structured-output latency
   // checks. Keep one free-router fallback inside the same request deadline.
+  const pinned=typeof managedModel==='string'&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(managedModel)&&managedModel.endsWith(':free');
+  if(pinned)return request(managedModel,deadline);
   let first;
   try{first=await request(ARCADE_FREE_MODEL,AbortSignal.any([deadline,AbortSignal.timeout(Math.min(timeout,primaryTimeout))]));}
   catch(error){if(deadline.aborted||!['TimeoutError','AbortError'].includes(error.name))throw error;return request('openrouter/free',deadline);}
