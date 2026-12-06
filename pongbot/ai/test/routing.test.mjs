@@ -162,3 +162,21 @@ test('Arcade fallback reservation preserves the rolling 30-generation cap and co
  const claim=await r.claimArcadeFree('arcade-game-bot',true);
  assert.deepEqual(await r.claimArcadeFallback('arcade-game-bot',claim.fallbackTicket),{ok:true});
 });
+
+
+test("global provider switches preserve configured routes and deny stale fallback tickets", async () => {
+  const state = {value:null,version:0};
+  const store = {read:async()=>state.value?{state:structuredClone(state.value),etag:String(state.version)}:null,write:async(value,etag)=>{if(etag!==(state.value?String(state.version):null))return false;state.value=structuredClone(value);state.version++;return true;}};
+  const r=makeRouting({store,env:{},now:()=>Date.UTC(2026,11,6)});
+  let s=await r.status();assert.equal(s.providerEnabled["1min"],true);
+  s=await r.save({revision:s.revision,providerToggle:{provider:"1min",enabled:false}});
+  assert.deepEqual(s.features.media.order,["openrouter"]);assert.equal(s.features.media.strategy,"free-first");
+  assert.equal((await r.claimArcadeFree("arcade-memory",true)).fallbackTicket,null);
+  s=await r.save({revision:s.revision,providerToggle:{provider:"1min",enabled:true}});
+  const ticket=(await r.claimArcadeFree("arcade-memory",true)).fallbackTicket;assert.ok(ticket);
+  s=await r.save({revision:s.revision,providerToggle:{provider:"1min",enabled:false}});
+  await assert.rejects(r.claimArcadeFallback("arcade-memory",ticket),{code:"arcade_fallback_disabled"});
+  s=await r.save({revision:s.revision,providerToggle:{provider:"openrouter",enabled:false}});
+  await assert.rejects(r.claimArcadeFree("arcade-memory"),{code:"arcade_free_disabled"});
+  await assert.rejects(r.save({revision:0,providerToggle:{provider:"openrouter",enabled:true}}),{code:"stale_policy"});
+});
