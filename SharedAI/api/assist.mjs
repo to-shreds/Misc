@@ -149,11 +149,11 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
    if(!equalToken(req.headers.authorization,env.AI_ACCESS_TOKEN))return res.status(401).json({error:'Invalid personal AI access token.'});
   }
   if(Number(req.headers['content-length'])>220000)return res.status(413).json({error:'Payload too large.'});
-  let input,allowFallback=false;
+  let input,allowFallback=false,consentVersion=1;
   try{let raw=typeof req.body==='string'?JSON.parse(req.body):req.body;if(JSON.stringify(raw).length>220000)throw Error('PAYLOAD_TOO_LARGE');
    if(arcadePublic){
     if(!exact(raw,['task','instruction','context','consent','routingVersion'])||!['arcade-memory','arcade-settings','arcade-recommendations'].includes(raw.task)||raw.consent!==true||!str(raw.instruction,1000)||!str(raw.context??'',raw.task==='arcade-recommendations'?MAX_SOURCE:10000))throw Error('INVALID_ARCADE_REQUEST');
-    if(Object.hasOwn(raw,'routingVersion')){if(raw.routingVersion!==2)throw Error('INVALID_VERSION');allowFallback=true;const {routingVersion,...rest}=raw;raw=rest;}
+    if(Object.hasOwn(raw,'routingVersion')){if(![2,3].includes(raw.routingVersion))throw Error('INVALID_VERSION');consentVersion=raw.routingVersion;allowFallback=true;const {routingVersion,...rest}=raw;raw=rest;}
    }
    input=normalize(raw);}
   catch(e){return res.status(400).json({error:'Invalid request, missing consent, or source exceeds the limit.'});}
@@ -166,7 +166,7 @@ export function createHandler({env=process.env,fetcher=fetch,arcadePublic=false}
   const messages=[{role:'system',content:system},{role:'user',content:JSON.stringify({instruction:input.instruction,source:input.context})}];
   const maxTokens=['comment-master','html','arcade-recommendations'].includes(input.task)?2200:850;
   if(arcadePublic){
-   const outcome=await runArcadeGeneration({env,fetcher,rpc,allowFallback,messages,maxTokens,temperature:0.1,validate:value=>{
+   const outcome=await runArcadeGeneration({env,fetcher,rpc,allowFallback,routingVersion:consentVersion,messages,maxTokens,temperature:0.1,validate:value=>{
     if(!validate(input.task,value)||(input.task==='arcade-recommendations'&&!validateRecommendationIds(value,input.context)))return null;
     if(allowFallback&&input.task==='arcade-settings'&&!validControlValues(value,input.context))return null;
     return input.task==='arcade-memory'?memoryTurnPlan(value,input.instruction):value;
