@@ -91,7 +91,7 @@ test('paid-first uses the reserved model, then only the separately authorized fr
   assert.equal(out.res.code,200);assert.equal(out.res.data.provider,'1min.AI');assert.equal(countPaid(out),1);
   assert.equal(out.calls.some(c=>c.payload.action==='claim-arcade-fallback'),false);
   const fallback=await invoke(feature,{primaryPaid:true,paid:()=>Response.json({error:{code:503}},{status:503}),free:()=>response(value)});
-  assert.equal(fallback.res.code,200);assert.equal(fallback.res.data.provider,'OpenRouter');
+  assert.equal(fallback.res.code,200);assert.equal(fallback.res.data.provider,feature==='arcade-game-bot'?'OpenRouter Free':'OpenRouter');
   assert.equal(countPaid(fallback),1);assert.deepEqual(fallback.reports[0].map(a=>a.provider),['1min','openrouter']);
   assert.equal(fallback.calls.filter(c=>c.payload.action==='claim-arcade-free').length,2);
  }
