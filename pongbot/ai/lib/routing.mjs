@@ -199,7 +199,7 @@ function record(state, feature, a, now) {
   const features=monthUsage(state,now),byProvider=features[feature]??={};
   const month=byProvider[a.provider]??={attempts:0,success:0,failure:0,inputTokens:0,outputTokens:0,totalTokens:0,reported:0,partial:0,unknown:0,estimatedMicros:0,reasons:{}};
   month.attempts++;month[result==="success"?"success":"failure"]++;
-  if(result!=="success")month.reasons[result]=(month.reasons[result]??0)+1;
+  if(result!=="success"){const key=Object.hasOwn(month.reasons,result)||Object.keys(month.reasons).length<40?result:"other";Object.defineProperty(month.reasons,key,{value:(Object.hasOwn(month.reasons,key)?month.reasons[key]:0)+1,enumerable:true,configurable:true,writable:true});}
   const input=tokenCount(a.usage?.prompt_tokens??a.usage?.inputTokens),output=tokenCount(a.usage?.completion_tokens??a.usage?.outputTokens),total=tokenCount(a.usage?.total_tokens??a.usage?.totalTokens);
   if(input!==null)month.inputTokens+=input;if(output!==null)month.outputTokens+=output;
   if(input!==null&&output!==null){month.reported++;month.totalTokens+=total??input+output;}
@@ -527,7 +527,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         if (micros > budget.remainingMicros) fail("app_budget_exhausted", 429);
         if (Object.keys(state.pending).length >= PENDING_LIMIT) fail("routing_busy", 429);
         state.pending[id] = { micros, at, month: state.budgetMonth,feature };
-        return { body, model: route.model, micros };
+        return { body, model: route.model, micros, month:state.budgetMonth };
       });
       let estimated = job.micros;
       let recordedUsage=null;
@@ -572,7 +572,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
               if (state.pending[id].month === state.budgetMonth) state.spentMicros += estimated;
               delete state.pending[id];
             }
-            record(state, feature, { provider: "openai", model: job.model, outcome: result,usage:recordedUsage,estimatedMicros:estimated }, at);
+            record(state, feature, { provider: "openai", model: job.model, outcome: result,usage:recordedUsage,estimatedMicros:job.month===state.budgetMonth?estimated:0 }, at);
           });
         } catch {
           // A failed settlement leaves the full reservation committed.
