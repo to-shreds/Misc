@@ -103,3 +103,35 @@ test('paid-first uses the reserved model, then only the separately authorized fr
  const old=await invoke('arcade-memory',{body:legacy,primaryPaid:true,paid:()=>assert.fail('legacy paid'),free:()=>response(memory)});
  assert.equal(old.res.code,200);assert.equal(countPaid(old),0);
 });
+
+test('v3 Arcade follows all three provider orders, with validated direct OpenAI and terminal refusals',async()=>{
+ const values={'arcade-memory':memory,'arcade-settings':settings,'arcade-recommendations':recommendations,'arcade-game-bot':pack};
+ const orders=[['openrouter','1min','openai'],['openrouter','openai','1min'],['1min','openrouter','openai'],['1min','openai','openrouter'],['openai','1min','openrouter'],['openai','openrouter','1min'],['openai'],['1min'],['openrouter']];
+ for(const [feature,value] of Object.entries(values))for(const order of orders){
+  const calls=[];
+  const fetcher=async(url,opts)=>{
+   const b=JSON.parse(opts.body);
+   if(url.includes('/api/routing')){
+    if(b.action==='policy')return Response.json({order,revision:9,model:'gpt-6-luna'});
+    if(b.action==='claim-arcade-provider'){assert.equal(b.routingVersion,3);assert.equal(b.revision,9);return Response.json({ok:true,freeModel:'fixture/text:free',model:'gpt-4.1-mini',effort:'default'});}
+    if(b.action==='report')return Response.json({ok:true});
+    if(b.action==='openai'){calls.push('openai');assert.equal(b.routingVersion,3);assert.equal(b.revision,9);assert.equal(b.input.format.type,'json_object');return order.at(-1)==='openai'?Response.json({text:JSON.stringify(value),model:'gpt-6-luna'}):Response.json({error:'provider_unavailable'},{status:503});}
+    assert.fail('unexpected action '+b.action);
+   }
+   const p=url.includes('openrouter')?'openrouter':'1min';calls.push(p);
+   if(p==='openrouter')assert.equal(b.provider.max_price.prompt,0);
+   return order.at(-1)===p?response(value):Response.json({error:{code:400}},{status:400});
+  };
+  const handler=feature==='arcade-game-bot'?createGameBotHandler({env,fetcher}):createHandler({env,fetcher,arcadePublic:true});
+  const res={setHeader(){},status(code){this.code=code;return this},json(data){this.data=data;return this},end(){return this}};
+  await handler({method:'POST',headers:{origin:'https://to-shreds.github.io'},body:{...bodyFor[feature],routingVersion:3}},res);
+  assert.equal(res.code,200,feature+' '+order);assert.deepEqual(calls,order);
+  assert.deepEqual(res.data.result??res.data.pack,value);
+ }
+ const calls=[];
+ const fetcher=async(url,opts)=>{const b=JSON.parse(opts.body);calls.push(b.action);if(b.action==='policy')return Response.json({order:['openai','1min'],revision:9});if(b.action==='openai')return Response.json({error:'refused'},{status:422});if(b.action==='report')return Response.json({ok:true});assert.fail('must not fall back after refusal')};
+ const handler=createHandler({env,fetcher,arcadePublic:true});
+ const res={setHeader(){},status(code){this.code=code;return this},json(data){this.data=data;return this},end(){return this}};
+ await handler({method:'POST',headers:{origin:'https://to-shreds.github.io'},body:{...bodyFor['arcade-memory'],routingVersion:3}},res);
+ assert.equal(res.code,422);assert.deepEqual(calls,['policy','openai','report']);
+});
