@@ -5,6 +5,6 @@
   "version": "0.1.0",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "build": "npm test"
+    "build": "npm test && node -e \"const fs=require('node:fs');fs.mkdirSync('public',{recursive:true});for(const file of ['index.html','client.js'])fs.copyFileSync(file,'public/'+file)\""
   }
 }
