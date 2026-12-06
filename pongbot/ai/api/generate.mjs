@@ -60,9 +60,9 @@ function parseDraft(raw){
  const balls=shots.reduce((n,row)=>n+row.repeatNum,0);
  return {name:draft.name.trim(),summary:shots.length+" shot settings, "+balls+" balls per sequence.",warnings:[...draft.warnings,REVIEW_WARNING],shots};
 }
-async function generateFree(key,description,attempt){
+async function generateFree(key,description,attempt,model=FREE_MODEL){
  const data=await callProvider("https://openrouter.ai/api/v1/chat/completions",key,{
-  model:FREE_MODEL,max_tokens:PRIMARY_MAX_TOKENS,stream:false,
+  model,max_tokens:PRIMARY_MAX_TOKENS,stream:false,
   provider:{require_parameters:true,max_price:{prompt:0,completion:0}},
   messages:[{role:"system",content:INSTRUCTIONS},{role:"user",content:description}],
   response_format:{type:"json_schema",json_schema:{name:"pongbot_drill",strict:true,schema:SCHEMA}}
@@ -76,9 +76,9 @@ async function generateFree(key,description,attempt){
  if(choice?.finish_reason!=="stop")throw new ProviderError("incomplete_draft");
  return parseDraft(choice.message?.content);
 }
-async function generatePrimary(key,description,attempt,model){
+async function generatePrimary(key,description,attempt,model,effort="default"){
  const data=await callProvider("https://api.1min.ai/openai/v1/chat/completions",key,{
-  model,...(model===PRIMARY_MODEL?{reasoning_effort:"low"}:{}),max_completion_tokens:PRIMARY_MAX_TOKENS,stream:false,store:false,
+  model,...(effort!=="default"?{reasoning_effort:effort}:model===PRIMARY_MODEL?{reasoning_effort:"low"}:{}),max_completion_tokens:PRIMARY_MAX_TOKENS,stream:false,store:false,
   messages:[{role:"system",content:INSTRUCTIONS},{role:"user",content:description}],
   response_format:{type:"json_schema",json_schema:{name:"pongbot_drill",strict:true,schema:SCHEMA}}
  },60000,attempt);
@@ -132,22 +132,22 @@ export function createGenerator({env=process.env,getRouting=()=>productionRoutin
  for(const provider of route.order){
   if(!available[provider])continue;
   const {name,model}=PROVIDERS[provider];
-  const attempt={provider:name,model:provider==="1min"?(route.oneMinModel??PRIMARY_MODEL):model??route.model,outcome:"unknown",...normalizeUsage(null,true)};
+  const attempt={provider:name,model:provider==="1min"?(route.oneMinModel??PRIMARY_MODEL):provider==="openrouter"&&route.freeModel&&route.freeModel!=="auto"?route.freeModel:model??route.model,outcome:"unknown",...normalizeUsage(null,true)};
   attempts.push(attempt);
   try{
-   const drill=provider==="openrouter"?await generateFree(free,description.trim(),attempt)
-    :provider==="1min"?await generatePrimary(primary,description.trim(),attempt,attempt.model):await generateDirect(routing,description.trim(),attempt);
+   const drill=provider==="openrouter"?await generateFree(free,description.trim(),attempt,attempt.model)
+    :provider==="1min"?await generatePrimary(primary,description.trim(),attempt,attempt.model,route.oneMinEffort):await generateDirect(routing,description.trim(),attempt);
    attempt.outcome="success";
-   audit.push({provider,model:attempt.model,outcome:attempt.outcome});
+   audit.push({provider,model:attempt.model,outcome:attempt.outcome,usage:attempt});
    if(routing)await routing.report("pongbot",audit).catch(()=>{});
    return res.status(200).json({...drill,generation:{provider:name,model:attempt.model,
-    ...(provider==="openai"?{reasoning:"medium"}:provider==="1min"&&attempt.model===PRIMARY_MODEL?{reasoning:"low"}:{}),
+    ...(provider==="openai"?{reasoning:route.openAIEffort&&route.openAIEffort!=="default"?route.openAIEffort:"medium"}:provider==="1min"?{reasoning:route.oneMinEffort&&route.oneMinEffort!=="default"?route.oneMinEffort:attempt.model===PRIMARY_MODEL?"low":"default"}:{}),
     ...(reason?{fallbackReason:reason}:{})},attempts});
   }catch(error){
    const known=error instanceof ProviderError||error instanceof RoutingError;
    reason=error instanceof ProviderError?error.reason:error instanceof RoutingError?error.code:"unexpected_error";
    attempt.outcome=reason;
-   audit.push({provider,model:attempt.model,outcome:reason});
+   audit.push({provider,model:attempt.model,outcome:reason,usage:attempt});
    if(!known||error.allowFallback===false||reason==="refused"){
     if(routing)await routing.report("pongbot",audit).catch(()=>{});
     return res.status(reason==="refused"?422:502).json({error:reason==="refused"?"Model declined this description.":"The provider rejected the request.",attempts});
