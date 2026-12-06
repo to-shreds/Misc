@@ -2,13 +2,13 @@
   "version": 2,
   "functions": {
     "api/assist.mjs": {
-      "maxDuration": 75
+      "maxDuration": 120
     },
     "api/game-bot.mjs": {
-      "maxDuration": 45
+      "maxDuration": 120
     },
     "api/arcade-setup.mjs": {
-      "maxDuration": 45
+      "maxDuration": 120
     },
     "api/diagnostic.mjs": {
       "maxDuration": 120
