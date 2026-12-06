@@ -43,7 +43,7 @@ const ORDER = {
 };
 const shared = Object.keys(ORDER);
 const privateText = ["openai-first", "credits-first", "1min-only", "openai-only", "paused"];
-const publicArcade = ["free-first","free-only","paused"];
+const publicArcade = ["free-first","free-only","credits-openrouter","1min-only","paused"];
 export const FEATURES = {
   media: { title: "Media Tools", client: "shared", choices: shared },
   html: { title: "HTML Toolbox", client: "shared", choices: shared },
@@ -52,7 +52,7 @@ export const FEATURES = {
   "arcade-memory": { title: "Arcade Memory setup", client: "shared", choices: publicArcade },
   "arcade-settings": { title: "Arcade game setup", client: "shared", choices: publicArcade },
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: publicArcade },
-  "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: ["free-first","free-only","paused"] },
+  "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: publicArcade },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
   torbox: { title: "TorBox Web Player", client: "torbox", choices: shared },
   pongbot: { title: "Pongbot drill generator", client: "local", choices: shared },
@@ -131,7 +131,11 @@ function routeFor(state, feature) {
   const enabled = providerEnabled(state);
   // Normalize a historical public Arcade route that the public endpoint could never execute.
   if(!FEATURES[feature].choices.includes(route.strategy))route.strategy=defaultRoute(feature).strategy;
-  return { ...route, order: ORDER[route.strategy].filter(p=>enabled[p]), revision: state.revision };
+  const configured=ORDER[route.strategy];
+  const order=configured.filter(p=>enabled[p]);
+  // Preserve the legacy global free-first Arcade safety gate. Choosing an
+  // explicit credits-first route is a separate owner-authorized policy.
+  return { ...route, order: feature.startsWith("arcade-")&&configured[0]==="openrouter"&&!enabled.openrouter?[]:order, revision: state.revision };
 }
 
 export function safeRoute(feature) {
@@ -380,11 +384,23 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       }
     },
     async policy(feature) { return routeFor((await read()).state, feature); },
-    async claimArcadeFree(feature, fallbackRequested = false, includeModel = false) {
+    async claimArcadeFree(feature, fallbackRequested = false, includeModel = false, ordered = false) {
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
       const ticket = fallbackRequested === true ? randomUUID() : null;
       return change((state, at) => {
-        const order = routeFor(state, feature).order;
+        const selected=routeFor(state,feature),order=selected.order;
+        // Only the trusted gateway, acting on v2 consent, may request a
+        // primary credit reservation. It is subject to the same atomic daily
+        // paid cap plus a rolling-minute cap, and never grants direct OpenAI.
+        if(ordered===true&&fallbackRequested===true&&order[0]==="1min"&&ORDER[selected.strategy][0]==="1min"){
+          const paid=(state.arcadePaidClaims??[]).filter(ts=>Number.isFinite(ts)&&ts>at-DAY);
+          if(paid.length<30&&paid.filter(ts=>ts>at-60000).length<4){
+            state.arcadePaidClaims=[...paid,at];
+            return {ok:true,primaryPaid:true,freeFallback:order.includes("openrouter"),model:selected.oneMinModel,...(selected.oneMinEffort!=="default"?{effort:selected.oneMinEffort}:{})};
+          }
+          if(!order.includes("openrouter"))fail("arcade_fallback_limit",429);
+          // A capped paid-first route may still use the separately capped free provider.
+        }
         if (!order.includes('openrouter')) fail('arcade_free_disabled',503);
         const claims = (state.arcadeFreeClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
         if (claims.length >= 30 || claims.filter(ts => ts > at - 60_000).length >= 4) fail('arcade_free_limit',429);
@@ -394,7 +410,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         const freeModel=routeFor(state,feature).freeModel;
         if (!ticket) return includeModel?{ok:true,freeModel}:{ok:true};
         const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
-        const allowed = order.includes('1min');
+        const allowed = order[0]==='openrouter' && order.includes('1min');
         if (allowed) tickets[ticket] = {feature,at};
         state.arcadeFallbackTickets = tickets;
         return {ok:true, fallbackTicket:allowed ? ticket : null,...(includeModel?{freeModel}:{})};
@@ -405,7 +421,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       if (typeof ticket !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(ticket)) fail('invalid_fallback_ticket',403);
       return change((state, at) => {
         const order = routeFor(state, feature).order;
-        if (!order.includes('openrouter') || !order.includes('1min')) fail('arcade_fallback_disabled',503);
+        if (order[0]!=='openrouter' || !order.includes('1min')) fail('arcade_fallback_disabled',503);
         const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
         if (tickets[ticket]?.feature !== feature) fail('invalid_fallback_ticket',403);
         const paid = (state.arcadePaidClaims ?? []).filter(ts => Number.isFinite(ts) && ts > at - DAY);
