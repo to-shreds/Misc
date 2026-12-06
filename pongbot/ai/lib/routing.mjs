@@ -75,9 +75,26 @@ const oneMinSchemaModels = new Set([
   "meta/muse-spark-1.1","meta/muse-spark-1.2","meta/muse-spark-1.3","meta/muse-wonder","meta/muse-ember"
 ]);
 const modelFeatures = provider => Object.keys(FEATURES).filter(f=>FEATURES[f].choices.some(s=>ORDER[s].includes(provider)));
+const MODEL_FIELDS={openai:"model","1min":"oneMinModel",openrouter:"freeModel"};
+const EFFORT_FIELDS={openai:"openAIEffort","1min":"oneMinEffort"};
+const freeModelId=id=>id==="auto"||(validModelId(id)&&id.endsWith(":free"));
+export function reasoningChoices(provider,model){
+  if(provider==="openai"&&own(MODEL_RATES,model))return ["default",...(["gpt-6-luna","gpt-6-sol","gpt-6.1-terra"].includes(model)?["none"]:[]),"low","medium","high","xhigh","max"];
+  // Only expose documented, known model-dependent values on the adapter.
+  if(provider==="1min"&&/^gpt-6(?:\.[12])?-(?:astra|sol|terra|luna)$/.test(model))
+    return ["default",...(["gpt-6-luna","gpt-6-sol","gpt-6.1-terra"].includes(model)?["none"]:[]),"low","medium","high","xhigh"];
+  if(provider==="1min"&&/^o3(?:-mini)?$/.test(model))return ["default","low","medium","high"];
+  return ["default"];
+}
+function effortFor(provider,model,effort){
+  return reasoningChoices(provider,model).includes(effort)?effort:"default";
+}
+const configFields=["strategy","model","oneMinModel","freeModel","openAIEffort","oneMinEffort"];
+function configOnly(route){return Object.fromEntries(configFields.map(k=>[k,route[k]]));}
 function eligibleModel(provider,id,feature) {
   if(!validModelId(id)||!modelFeatures(provider).includes(feature))return false;
   if(provider==="openai")return own(MODEL_RATES,id);
+  if(provider==="openrouter")return freeModelId(id);
   return provider==="1min"&&(!strictSchemaFeatures.has(feature)||oneMinSchemaModels.has(id));
 }
 function modelTargets(provider,feature,id) {
@@ -96,13 +113,15 @@ function initial() {
 }
 
 function defaultRoute(feature) {
-  return { strategy: FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0], oneMinModel: feature==="pongbot"?"gpt-6.2-sol":"gpt-4.1-mini" };
+  return { strategy: FEATURES[feature].client === "local" ? "openai-first" : "free-first", model: MODELS[0], oneMinModel: feature==="pongbot"?"gpt-6.2-sol":"gpt-4.1-mini", freeModel:"auto", openAIEffort:"default", oneMinEffort:"default" };
 }
 
 function routeFor(state, feature) {
   if (!own(FEATURES, feature)) fail("unknown_feature", 400);
   const route = {...defaultRoute(feature), ...(state.routes[feature]??{})};
   const enabled = providerEnabled(state);
+  // Normalize a historical public Arcade route that the public endpoint could never execute.
+  if(!FEATURES[feature].choices.includes(route.strategy))route.strategy=defaultRoute(feature).strategy;
   return { ...route, order: ORDER[route.strategy].filter(p=>enabled[p]), revision: state.revision };
 }
 
@@ -117,7 +136,11 @@ function routeInput(feature, value) {
   }
   const oneMinModel=value.oneMinModel??defaultRoute(feature).oneMinModel;
   if(!validModelId(oneMinModel)||(strictSchemaFeatures.has(feature)&&!oneMinSchemaModels.has(oneMinModel)))fail("invalid_route",400);
-  return { strategy: value.strategy, model: value.model, oneMinModel };
+  const freeModel=value.freeModel??"auto";
+  if(!freeModelId(freeModel))fail("invalid_route",400);
+  return { strategy: value.strategy, model: value.model, oneMinModel, freeModel,
+    openAIEffort:effortFor("openai",value.model,value.openAIEffort??"default"),
+    oneMinEffort:effortFor("1min",oneMinModel,value.oneMinEffort??"default") };
 }
 
 // One budget for all routed direct OpenAI requests, independent of the key.
@@ -154,6 +177,15 @@ function descriptor(state, now, configured) {
   };
 }
 
+function exportConfig(state){
+  return {version:1,providers:providerEnabled(state),routes:Object.fromEntries(Object.keys(FEATURES).map(f=>[f,configOnly(routeFor(state,f))]))};
+}
+function monthUsage(state,at){
+  const period=monthKey(at);
+  if(state.usageMonth!==period){state.usageMonth=period;state.monthlyUsage={};}
+  return state.monthlyUsage??={};
+}
+const tokenCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=1_000_000_000?n:null;
 function record(state, feature, a, now) {
   if (!own(FEATURES, feature) || !["openai", "openrouter", "1min"].includes(a?.provider)) return;
   const model = typeof a.model === "string" && /^[a-z0-9_.:/-]{1,160}$/i.test(a.model) ? a.model : null;
@@ -164,10 +196,24 @@ function record(state, feature, a, now) {
   counts[result === "success" ? "success" : "failure"]++;
   counts.last = last;
   if (result === "success") m.lastSuccess = { ...last, provider: a.provider };
+  const features=monthUsage(state,now),byProvider=features[feature]??={};
+  const month=byProvider[a.provider]??={attempts:0,success:0,failure:0,inputTokens:0,outputTokens:0,totalTokens:0,reported:0,partial:0,unknown:0,estimatedMicros:0,reasons:{}};
+  month.attempts++;month[result==="success"?"success":"failure"]++;
+  if(result!=="success")month.reasons[result]=(month.reasons[result]??0)+1;
+  const input=tokenCount(a.usage?.prompt_tokens??a.usage?.inputTokens),output=tokenCount(a.usage?.completion_tokens??a.usage?.outputTokens),total=tokenCount(a.usage?.total_tokens??a.usage?.totalTokens);
+  if(input!==null)month.inputTokens+=input;if(output!==null)month.outputTokens+=output;
+  if(input!==null&&output!==null){month.reported++;month.totalTokens+=total??input+output;}
+  else if(total!==null||input!==null||output!==null){month.partial++;month.totalTokens+=total??((input??0)+(output??0));}
+  else month.unknown++;
+  if(a.provider==="openai"&&Number.isSafeInteger(a.estimatedMicros)&&a.estimatedMicros>=0)month.estimatedMicros+=a.estimatedMicros;
+  if(!["openai"].includes(a.provider)&&a.usage?.credits!==null&&Number.isFinite(a.usage?.credits)&&a.usage.credits>=0&&a.usage.credits<=1e12){
+    month.reportedCredits=(month.reportedCredits??0)+a.usage.credits;
+    month.creditReports=(month.creditReports??0)+1;
+  }
 }
 
 function sweep(state, now) {
-  normalizeBudget(state, now);
+  normalizeBudget(state, now);monthUsage(state,now);
   for (const [id, pending] of Object.entries(state.pending)) {
     if (now - pending.at > 150_000) {
       if (pending.month === state.budgetMonth) state.spentMicros += pending.micros;
@@ -186,7 +232,7 @@ export function buildPaidRequest(input, model) {
   const clean = messages.map(({role, content}) => ({role, content}));
   if (Buffer.byteLength(JSON.stringify(clean)) > 160_000) fail("incompatible_text_request", 400);
   const body = { model, input: clean, max_output_tokens: maxTokens, store: false,
-    reasoning: { effort: ["gpt-6-luna","gpt-6.1-terra","gpt-6-sol"].includes(model) && effort === "none" ? "none" : effort === "medium" ? "medium" : "low" },
+    reasoning: { effort: effort!=="default"&&reasoningChoices("openai",model).includes(effort)?effort:"low" },
     service_tier: "default" };
   if (format) {
     if (format.type === "json_object") body.text = { format: { type: "json_object" } };
@@ -240,6 +286,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
 
   async function fetchCatalog(provider) {
     const endpoints={
+      openrouter:["OPENROUTER_API_KEY","https://openrouter.ai/api/v1/models"],
       "1min":["ONEMIN_API_KEY","https://api.1min.ai/openai/v1/models"],
       openai:["OPENAI_API_KEY","https://api.openai.com/v1/models"]
     };
@@ -254,13 +301,26 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       if(!Array.isArray(body?.data)||body.data.length>10000)return result(false,"unexpected_response");
       const ids=new Map();
       for(const item of body.data)if(validModelId(item?.id)&&!ids.has(item.id))ids.set(item.id,item);
-      const models=[...ids].map(([id,item])=>({id,owner:validModelId(item.owned_by)?item.owned_by:null,
-        features:modelFeatures(provider).filter(f=>eligibleModel(provider,id,f)),
-        ...(provider==="openai"&&own(MODEL_RATES,id)?{rates:MODEL_RATES[id]}:{})})).filter(m=>m.features.length).sort((a,b)=>a.id.localeCompare(b.id));
+      const models=[...ids].map(([id,item])=>{
+        let features=modelFeatures(provider).filter(f=>eligibleModel(provider,id,f));
+        if(provider==="openrouter"){
+          const price=item.pricing,params=Array.isArray(item.supported_parameters)?item.supported_parameters:[];
+          const zero=price&&price.prompt!=null&&price.completion!=null&&String(price.prompt).trim()!==""&&String(price.completion).trim()!==""&&Number(price.prompt)===0&&Number(price.completion)===0&&(price.request==null||Number(price.request)===0);
+          const text=item.architecture?.input_modalities?.includes("text")&&item.architecture?.output_modalities?.includes("text");
+          if(!zero||!text||!id.endsWith(":free"))features=[];
+          else features=features.filter(f=>!strictSchemaFeatures.has(f)||params.includes("structured_outputs"));
+          if(!params.includes("response_format"))features=features.filter(f=>f!=="arcade-game-bot");
+        }
+        return {id,owner:validModelId(item.owned_by)?item.owned_by:null,features,
+          efforts:reasoningChoices(provider,id),
+          ...(provider==="openai"&&own(MODEL_RATES,id)?{rates:MODEL_RATES[id]}:{})};
+      }).filter(m=>m.features.length).sort((a,b)=>a.id.localeCompare(b.id));
+      if(provider==="openrouter")models.unshift({id:"auto",features:modelFeatures(provider),efforts:["default"],automatic:true});
       return result(true,"live",models,ids.size);
     }catch{return result(false,"unreachable");}
   }
   async function requireAvailable(provider,id,targets) {
+    if(provider==="openrouter"&&id==="auto")return;
     const catalog=await fetchCatalog(provider);
     if(!catalog.ok)fail("catalog_unavailable",503);
     if(!catalog.models.some(m=>m.id===id&&targets.every(f=>m.features.includes(f))))fail("model_unavailable",400);
@@ -273,20 +333,20 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     version: ROUTING_VERSION,
     revision: state.revision,
     models: MODELS,
-    modelFeatures:{openai:modelFeatures("openai"),"1min":modelFeatures("1min")},
+    modelFeatures:Object.fromEntries(PROVIDERS.map(p=>[p,modelFeatures(p)])),
     providerEnabled: providerEnabled(state),
     providerConfigured: { openrouter: !!env.OPENROUTER_API_KEY, "1min": !!env.ONEMIN_API_KEY, openai: !!env.OPENAI_API_KEY },
-    features: Object.fromEntries(Object.keys(FEATURES).map(f => [f, { ...FEATURES[f], ...routeFor(state, f) }])),
+    features: Object.fromEntries(Object.keys(FEATURES).map(f => {const route=routeFor(state,f);return [f,{ ...FEATURES[f],...route,efforts:{openai:reasoningChoices("openai",route.model),"1min":reasoningChoices("1min",route.oneMinModel)}}];})),
     history: state.history,
     budget: descriptor(state, at, openAIConfigured),
-    metrics: state.metrics,
+    metrics: state.metrics, monthlyUsage:monthUsage(state,at),usageMonth:monthKey(at), configuration:exportConfig(state),canRestoreConfiguration:!!state.previousConfiguration,
     openAIConfigured: !!env.OPENAI_API_KEY,
     oneMinConfigured: !!env.ONEMIN_API_KEY,
   });
 
   return {
     async status() { const {state}=await read(); const at=now(); sweep(state,at); return info(state,at); },
-    async catalog() { const [oneMin,openai]=await Promise.all([fetchCatalog("1min"),fetchCatalog("openai")]);return {"1min":oneMin,openai}; },
+    async catalog() { const [oneMin,openai,openrouter]=await Promise.all([fetchCatalog("1min"),fetchCatalog("openai"),fetchCatalog("openrouter")]);return {"1min":oneMin,openai,openrouter}; },
     async checkProvider(provider) {
       const endpoints = {
         openrouter: ["OPENROUTER_API_KEY","https://openrouter.ai/api/v1/key"],
@@ -310,7 +370,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
       }
     },
     async policy(feature) { return routeFor((await read()).state, feature); },
-    async claimArcadeFree(feature, fallbackRequested = false) {
+    async claimArcadeFree(feature, fallbackRequested = false, includeModel = false) {
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
       const ticket = fallbackRequested === true ? randomUUID() : null;
       return change((state, at) => {
@@ -321,12 +381,13 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         state.arcadeFreeClaims = [...claims, at];
         // Tickets are internal server-to-server, single-use and expire after a minute.
         // Old clients retain free-only consent and get the original response shape.
-        if (!ticket) return {ok:true};
+        const freeModel=routeFor(state,feature).freeModel;
+        if (!ticket) return includeModel?{ok:true,freeModel}:{ok:true};
         const tickets = Object.fromEntries(Object.entries(state.arcadeFallbackTickets ?? {}).filter(([,v])=>v && Number.isFinite(v.at) && v.at > at - 60_000));
         const allowed = order.includes('1min');
         if (allowed) tickets[ticket] = {feature,at};
         state.arcadeFallbackTickets = tickets;
-        return {ok:true, fallbackTicket:allowed ? ticket : null};
+        return {ok:true, fallbackTicket:allowed ? ticket : null,...(includeModel?{freeModel}:{})};
       });
     },
     async claimArcadeFallback(feature, ticket, includeModel = false) {
@@ -342,22 +403,60 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         delete tickets[ticket];
         state.arcadeFallbackTickets = tickets;
         state.arcadePaidClaims = [...paid,at];
-        return includeModel?{ok:true,model:routeFor(state,feature).oneMinModel}:{ok:true};
+        const selected=routeFor(state,feature);
+        return includeModel?{ok:true,model:selected.oneMinModel,...(selected.oneMinEffort!=="default"?{effort:selected.oneMinEffort}:{})}:{ok:true};
       });
     },
     async save(request) {
       // Check availability on the server at the time of a model selection, not
       // solely when a browser opened a dropdown. The CAS below prevents races.
-      let selection=null;
+      let selection=null, effortSelection=null, configuration=null;
+      const mutationKeys=["modelChange","effortChange","configuration","restoreConfiguration","providerToggle","grant","route","rollback"].filter(k=>request[k]!==undefined);
+      if(mutationKeys.length!==1)fail("invalid_route",400);
       if(request.modelChange!==undefined){
         const m=request.modelChange;
-        if(!plain(m)||!["openai","1min"].includes(m.provider)||typeof m.feature!=="string"||
+        if(!plain(m)||!PROVIDERS.includes(m.provider)||typeof m.feature!=="string"||
           request.providerToggle!==undefined||request.grant!==undefined||request.feature!==undefined||request.route!==undefined||request.rollback!==undefined)fail("invalid_model_change",400);
         const targets=modelTargets(m.provider,m.feature,m.model);
         const current=(await read()).state;
         if(request.revision!==current.revision)fail("stale_policy",409);
         await requireAvailable(m.provider,m.model,targets);
         selection={...m,targets};
+      }else if(request.effortChange!==undefined){
+        const m=request.effortChange;
+        if(!plain(m)||!own(EFFORT_FIELDS,m.provider)||!modelFeatures(m.provider).includes(m.feature))fail("invalid_effort",400);
+        const current=(await read()).state;
+        if(request.revision!==current.revision)fail("stale_policy",409);
+        const route=routeFor(current,m.feature);
+        if(!reasoningChoices(m.provider,route[MODEL_FIELDS[m.provider]]).includes(m.effort))fail("invalid_effort",400);
+        effortSelection=m;
+      }else if(request.configuration!==undefined||request.restoreConfiguration!==undefined){
+        const current=(await read()).state;
+        if(request.revision!==current.revision)fail("stale_policy",409);
+        const candidate=request.restoreConfiguration===true?current.previousConfiguration:request.configuration;
+        if(!plain(candidate)||candidate.version!==1||!plain(candidate.routes)||!plain(candidate.providers)||
+          Object.keys(candidate.routes).length!==Object.keys(FEATURES).length||Object.keys(candidate.providers).length!==PROVIDERS.length||
+          !PROVIDERS.every(p=>typeof candidate.providers[p]==="boolean"))fail("invalid_configuration",400);
+        const routes={},needs=Object.fromEntries(PROVIDERS.map(p=>[p,new Map()]));
+        for(const feature of Object.keys(FEATURES)){
+          const before=routeFor(current,feature),raw=candidate.routes[feature];
+          if(!plain(raw)||!configFields.every(k=>typeof raw[k]==="string")||Object.keys(raw).some(k=>!configFields.includes(k)))fail("invalid_configuration",400);
+          const next=routeInput(feature,raw);
+          if(next.openAIEffort!==raw.openAIEffort||next.oneMinEffort!==raw.oneMinEffort)fail("invalid_effort",400);
+          for(const p of PROVIDERS){
+            const field=MODEL_FIELDS[p];if(next[field]===before[field])continue;
+            if(!eligibleModel(p,next[field],feature))fail("incompatible_model",400);
+            const set=needs[p].get(next[field])??[];set.push(feature);needs[p].set(next[field],set);
+          }
+          routes[feature]=next;
+        }
+        await Promise.all(PROVIDERS.map(async p=>{
+          const changed=[...needs[p]].filter(([id])=>!(p==="openrouter"&&id==="auto"));
+          if(!changed.length)return;
+          const live=await fetchCatalog(p);if(!live.ok)fail("catalog_unavailable",503);
+          if(changed.some(([id,fs])=>!live.models.some(m=>m.id===id&&fs.every(f=>m.features.includes(f)))))fail("model_unavailable",400);
+        }));
+        configuration={routes,providers:candidate.providers};
       }else if(request.route && own(FEATURES,request.feature)){
         // Older clients can still submit strategy/model together. Validate
         // a changed OpenAI model; an order-only update never needs a catalog.
@@ -369,14 +468,21 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
           const targets=modelTargets("openai",request.feature,request.route.model);
           await requireAvailable("openai",request.route.model,targets);
         }
-        if(request.route.oneMinModel!==undefined&&request.route.oneMinModel!==previous.oneMinModel)fail("use_model_change",400);
+        if(Object.keys(request.route).some(k=>!["strategy","model","oneMinModel"].includes(k))||(request.route.oneMinModel!==undefined&&request.route.oneMinModel!==previous.oneMinModel))fail("use_model_change",400);
       }
       return change((state, at) => {
         if (request.revision !== state.revision) fail("stale_policy", 409);
-        if(selection){
+        const backup=exportConfig(state);
+        if(configuration){
+          for(const [feature,next] of Object.entries(configuration.routes)){const previous=routeFor(state,feature);if(JSON.stringify(configOnly(previous))!==JSON.stringify(next)){state.routes[feature]=next;remember(state,feature,previous,at);}}
+          state.disabledProviders=PROVIDERS.filter(p=>!configuration.providers[p]);
+        }else if(effortSelection){
+          const {provider,feature,effort}=effortSelection,previous=routeFor(state,feature);
+          state.routes[feature]=routeInput(feature,{...previous,[EFFORT_FIELDS[provider]]:effort});remember(state,feature,previous,at);
+        }else if(selection){
           for(const feature of selection.targets){
             const previous=routeFor(state,feature);
-            const field=selection.provider==="openai"?"model":"oneMinModel";
+            const field=MODEL_FIELDS[selection.provider];
             if(previous[field]===selection.model)continue;
             state.routes[feature]=routeInput(feature,{...previous,[field]:selection.model});
             remember(state,feature,previous,at);
@@ -398,6 +504,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
           state.routes[feature] = routeInput(feature, next);
           remember(state,feature,previous,at);
         }
+        state.previousConfiguration=backup;
         state.revision++;
         return info(state, at);
       });
@@ -414,15 +521,16 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
         const route = routeFor(state, feature);
         if (!route.order.includes("openai")) fail("openai_disabled");
         const budget = descriptor(state, at, openAIConfigured);
-        const body = buildPaidRequest(input, route.model);
+        const body = buildPaidRequest({...input,effort:route.openAIEffort==="default"?input?.effort:route.openAIEffort}, route.model);
         // Text-only token count is bounded conservatively by the UTF-8 byte size plus framing.
         const micros = 2 * price(route.model, Buffer.byteLength(JSON.stringify(body)) + 2048, body.max_output_tokens);
         if (micros > budget.remainingMicros) fail("app_budget_exhausted", 429);
         if (Object.keys(state.pending).length >= PENDING_LIMIT) fail("routing_busy", 429);
-        state.pending[id] = { micros, at, month: state.budgetMonth };
+        state.pending[id] = { micros, at, month: state.budgetMonth,feature };
         return { body, model: route.model, micros };
       });
       let estimated = job.micros;
+      let recordedUsage=null;
       let result = "provider_unavailable";
       try {
         const response = await fetcher("https://api.openai.com/v1/responses", {
@@ -431,7 +539,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
           body: JSON.stringify(job.body),
         });
         const data = await response.json();
-        const usage = usageFrom(data);
+        const usage = usageFrom(data);recordedUsage=usage;
         if (usage) estimated = price(job.model, usage.prompt_tokens, usage.completion_tokens);
         if (!response.ok || data?.error) {
           result = providerError(data?.error?.code, response.status);
@@ -464,7 +572,7 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
               if (state.pending[id].month === state.budgetMonth) state.spentMicros += estimated;
               delete state.pending[id];
             }
-            record(state, feature, { provider: "openai", model: job.model, outcome: result }, at);
+            record(state, feature, { provider: "openai", model: job.model, outcome: result,usage:recordedUsage,estimatedMicros:estimated }, at);
           });
         } catch {
           // A failed settlement leaves the full reservation committed.
