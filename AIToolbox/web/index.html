@@ -116,6 +116,7 @@ function estimateChatCharge(model,usage){
 }
 function chargeInfo(job){
   if(job.provider==="OpenAI"||job.response?.provider==="OpenAI")return {kind:"openai",amount:null};
+  if(job.provider==="OpenRouter"||job.response?.provider==="OpenRouter")return {kind:"openrouter",amount:null};
   if(creditNumber(job.credit)&&(!["PROCESSING","SUBMITTING","UNKNOWN"].includes(job.status)||job.creditFinal===true))return {kind:"reported",amount:job.credit};
   if(job.status==="SUCCESS"&&creditNumber(job.creditEstimate))return {kind:"estimated",amount:job.creditEstimate};
   return {kind:["PROCESSING","SUBMITTING"].includes(job.status)?"pending":"unknown",amount:null}
@@ -137,13 +138,13 @@ function walletSummary(){
   const entries=Object.values(credits.entries), sums={reported:0,estimated:0,unknown:0,pending:0};
   for(const e of entries){
     if(e.kind==="reported"||e.kind==="estimated"){if(creditNumber(e.amount))sums[e.kind]+=e.amount;else sums.unknown++}
-    else if(e.kind==="pending")sums.pending++;else if(e.kind!=="openai")sums.unknown++
+    else if(e.kind==="pending")sums.pending++;else if(!["openai","openrouter"].includes(e.kind))sums.unknown++
   }
   const amount=credits.baseline.amount-sums.reported-sums.estimated;
   return {...sums,amount:Math.max(0,amount),complete:!credits.baseline.overflow&&!sums.unknown&&!sums.pending&&Number.isFinite(amount)&&amount>=0}
 }
 function creditLabel(info){
-  return info.kind==="openai"?"OpenAI API usage":info.kind==="reported"?creditFmt(info.amount)+" credits reported":
+  return info.kind==="openai"?"OpenAI API usage":info.kind==="openrouter"?"OpenRouter free usage":info.kind==="reported"?creditFmt(info.amount)+" credits reported":
     info.kind==="estimated"?"~"+creditFmt(info.amount)+" credits estimated":
     info.kind==="pending"?"Charge pending":"Charge not reported"
 }
