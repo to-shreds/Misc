@@ -15,13 +15,16 @@ const bodyFor={
  'arcade-recommendations':{task:'arcade-recommendations',instruction:'Co-op',context:JSON.stringify({console:'NES',entries:[{id:1,title:'Contra'}]}),consent:true,routingVersion:2},
  'arcade-game-bot':{type:'madlibs',level:'grade2',topic:'animals',consent:true,routingVersion:2}
 };
-async function invoke(feature,{free=()=>Response.json({error:{code:503}},{status:503}),paid,permit=true,ticket=true,model,body=bodyFor[feature],config=env}={}){
+async function invoke(feature,{free=()=>Response.json({error:{code:503}},{status:503}),paid,permit=true,ticket=true,model,primaryPaid=false,freeFallback=true,body=bodyFor[feature],config=env}={}){
  const calls=[],reports=[];
  const fetcher=async(url,opts)=>{
   const payload=JSON.parse(opts.body);calls.push({url,payload});
   if(url.includes('/api/routing')){
    assert.equal(payload.feature,feature);
-   if(payload.action==='claim-arcade-free')return Response.json({ok:true,...(payload.fallback&&ticket?{fallbackTicket:'fixture-ticket'}:{})});
+   if(payload.action==='claim-arcade-free'){
+    if(primaryPaid&&payload.ordered&&payload.fallback)return Response.json({ok:true,primaryPaid:true,freeFallback,model:model??'gpt-4.1-mini'});
+    return Response.json({ok:true,...(payload.fallback&&ticket&&!primaryPaid?{fallbackTicket:'fixture-ticket'}:{})});
+   }
    if(payload.action==='claim-arcade-fallback'){assert.equal(payload.ticket,'fixture-ticket');return permit?Response.json({ok:true,...(model?{model}:{})}):Response.json({error:'arcade_fallback_disabled'},{status:503});}
    if(payload.action==='report'){reports.push(payload.attempts);return Response.json({ok:true});}
    assert.fail('Unexpected routing action');
@@ -80,4 +83,23 @@ test('public Arcade fallback uses the model returned by the authorized ticket cl
  assert.equal(out.res.code,200);assert.equal(out.res.data.model,'gpt-6-luna');
  assert.equal(out.calls.find(c=>c.payload.action==='claim-arcade-fallback').payload.includeModel,true);
  assert.equal(out.reports[0].find(a=>a.provider==='1min').model,'gpt-6-luna');
+});
+
+test('paid-first uses the reserved model, then only the separately authorized free fallback',async()=>{
+ for(const [feature,value] of Object.entries({'arcade-memory':memory,'arcade-settings':settings,'arcade-recommendations':recommendations,'arcade-game-bot':pack})){
+  const out=await invoke(feature,{primaryPaid:true,paid:()=>response(value),free:()=>assert.fail('free should not run')});
+  assert.equal(out.res.code,200);assert.equal(out.res.data.provider,'1min.AI');assert.equal(countPaid(out),1);
+  assert.equal(out.calls.some(c=>c.payload.action==='claim-arcade-fallback'),false);
+  const fallback=await invoke(feature,{primaryPaid:true,paid:()=>Response.json({error:{code:503}},{status:503}),free:()=>response(value)});
+  assert.equal(fallback.res.code,200);assert.equal(fallback.res.data.provider,'OpenRouter');
+  assert.equal(countPaid(fallback),1);assert.deepEqual(fallback.reports[0].map(a=>a.provider),['1min','openrouter']);
+  assert.equal(fallback.calls.filter(c=>c.payload.action==='claim-arcade-free').length,2);
+ }
+ const only=await invoke('arcade-memory',{primaryPaid:true,freeFallback:false,paid:()=>Response.json({error:{code:503}},{status:503}),free:()=>assert.fail('disabled free provider')});
+ assert.equal(only.res.code,502);assert.equal(countPaid(only),1);
+ const refusal=await invoke('arcade-memory',{primaryPaid:true,paid:()=>Response.json({choices:[{message:{refusal:'declined'}}]}),free:()=>assert.fail('refusal must stop')});
+ assert.equal(refusal.res.code,422);
+ const {routingVersion,...legacy}=bodyFor['arcade-memory'];
+ const old=await invoke('arcade-memory',{body:legacy,primaryPaid:true,paid:()=>assert.fail('legacy paid'),free:()=>response(memory)});
+ assert.equal(old.res.code,200);assert.equal(countPaid(old),0);
 });
