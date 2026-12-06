@@ -12,7 +12,7 @@ const parse=raw=>{
 };
 const reasonFor=e=>errorReasons.has(e?.message)?e.message:['AbortError','TimeoutError'].includes(e?.name)?'provider_timeout':'invalid_or_unavailable';
 function usageOf(u){return u&&typeof u==='object'?Object.fromEntries(['prompt_tokens','completion_tokens','total_tokens'].map(k=>[k,Number.isFinite(u[k])?u[k]:null])):null;}
-async function decode(response,free,validate){
+async function decode(response,free,validate,requestedModel=CREDIT_MODEL){
  let json;try{json=await response.json()}catch{throw Error('invalid_output')}
  const choice=json?.choices?.[0],code=String(json?.error?.code??'');
  if(choice?.message?.refusal||choice?.finish_reason==='content_filter'||/content_filter|content_policy|refusal|moderation|safety/i.test(code))throw Error('refused');
@@ -20,7 +20,7 @@ async function decode(response,free,validate){
  if(!response.ok||json?.error)throw Error(response.status===401||response.status===403?'provider_authentication':response.status===402?'credits_exhausted':response.status===429?'rate_limited':'provider_unavailable');
  const result=validate(parse(choice?.message?.content));
  if(!result)throw Error('invalid_output');
- return {result,model:typeof json.model==='string'?json.model.slice(0,100):free?ARCADE_FREE_MODEL:CREDIT_MODEL,usage:usageOf(json.usage)};
+ return {result,model:typeof json.model==='string'?json.model.slice(0,100):free?ARCADE_FREE_MODEL:requestedModel,usage:usageOf(json.usage)};
 }
 
 // Version 2 clients explicitly consent to both providers. All others retain
@@ -45,17 +45,17 @@ export async function runArcadeGeneration({env,fetcher,rpc,allowFallback,message
  if(ticket&&!terminal.has(reason)){
   // Recheck the current routing policy and atomically consume the ticket
   // before sending any credit-bearing request. Never retry a paid attempt.
-  let permitted=false;
-  try{permitted=(await rpc('claim-arcade-fallback',{ticket},4500)).ok===true;}catch{}
+  let permitted=false,model=CREDIT_MODEL;
+  try{const claim=await rpc('claim-arcade-fallback',{ticket,includeModel:true},4500);permitted=claim.ok===true;if(typeof claim.model==='string'&&/^[a-zA-Z0-9_.:/-]{1,160}$/.test(claim.model))model=claim.model;}catch{}
   if(permitted){
    try{
     const response=await fetcher(CREDIT_URL,{method:'POST',redirect:'error',
       headers:{Authorization:'Bearer '+env.ONEMIN_API_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({model:CREDIT_MODEL,messages,max_tokens:maxTokens,temperature,store:false}),signal:AbortSignal.timeout(16000)});
-    const result=await decode(response,false,validate);
+      body:JSON.stringify({model,messages,max_completion_tokens:maxTokens,store:false,...(model===CREDIT_MODEL?{temperature}:{})}),signal:AbortSignal.timeout(16000)});
+    const result=await decode(response,false,validate,model);
     attempts.push({provider:'1min',model:result.model,outcome:'success'});await report();
     return {status:200,data:{provider:'1min.AI',...result}};
-   }catch(e){reason=reasonFor(e);attempts.push({provider:'1min',model:CREDIT_MODEL,outcome:reason});}
+   }catch(e){reason=reasonFor(e);attempts.push({provider:'1min',model,outcome:reason});}
   }
  }
  await report();
