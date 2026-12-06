@@ -25,6 +25,7 @@ export async function arcadeFreeRequest(env,fetcher,body,timeout){
     method:'POST',redirect:'error',signal:AbortSignal.timeout(timeout),
     headers:{Authorization:'Bearer '+env.OPENROUTER_API_KEY,'Content-Type':'application/json'},
     body:JSON.stringify({model:'openrouter/free',messages:body.messages,max_tokens:body.max_tokens,temperature:body.temperature,
+      ...(body.compactPack?{reasoning:{effort:'low',exclude:true},response_format:{type:'json_object'}}:{}),
       provider:{allow_fallbacks:true,data_collection:'deny',max_price:{prompt:0,completion:0}}})
   });
 }
