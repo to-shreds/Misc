@@ -32,7 +32,7 @@ export function createRoutingHandler({ env = process.env, getRouting = () => pro
       }
       if (body.action === "claim-arcade-free" || body.action === "claim-arcade-fallback") {
         if (client !== "shared" || !["arcade-memory","arcade-settings","arcade-recommendations","arcade-game-bot"].includes(body.feature)) return res.status(403).json({error:"feature_not_allowed"});
-        return res.status(200).json(body.action === "claim-arcade-free" ? await routing.claimArcadeFree(body.feature, body.fallback === true) : await routing.claimArcadeFallback(body.feature, body.ticket, body.includeModel === true));
+        return res.status(200).json(body.action === "claim-arcade-free" ? await routing.claimArcadeFree(body.feature, body.fallback === true, body.includeModel === true) : await routing.claimArcadeFallback(body.feature, body.ticket, body.includeModel === true));
       }
       if (body.action === "policy") return res.status(200).json(await routing.policy(body.feature));
       if (body.action === "openai") return res.status(200).json(await routing.openAI(body.feature, body.input));
