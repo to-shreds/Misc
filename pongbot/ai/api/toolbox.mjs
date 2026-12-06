@@ -77,13 +77,16 @@ async function automaticChat(body,key,res){
         return res.status(200).json({provider:"OpenAI",model:result.model,usage:result.usage,
           choices:[{index:0,finish_reason:result.truncated?"length":"stop",message:{role:"assistant",content:result.text}}]});
       }
+      const model=route.oneMinModel??"gpt-4.1-mini";
+      // The compatible text endpoint accepts system/user/assistant across providers.
+      const compatibleMessages=messages.map(m=>m.role==="developer"?{...m,role:"system"}:m);
       const r=await fetch(API+"/openai/v1/chat/completions",{method:"POST",redirect:"error",
         signal:AbortSignal.timeout(30_000),headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
-        body:JSON.stringify({model:"gpt-4.1-mini",messages,max_completion_tokens:maxTokens,stream:false,store:false})});
+        body:JSON.stringify({model,messages:compatibleMessages,max_completion_tokens:maxTokens,stream:false,store:false})});
       const result=JSON.parse(await boundedText(r,MAX_JSON));
       const refused=result?.choices?.[0]?.message?.refusal||result?.choices?.[0]?.finish_reason==="content_filter"||
         /content_filter|content_policy|refusal/i.test(String(result?.error?.code??""));
-      attempts.push({provider,model:"gpt-4.1-mini",outcome:refused?"refused":r.ok&&result?.choices?.length?"success":"provider_unavailable"});
+      attempts.push({provider,model:typeof result?.model==="string"?result.model:model,outcome:refused?"refused":r.ok&&result?.choices?.length?"success":"provider_unavailable"});
       if(refused)throw new RoutingError("refused",422);
       if(r.ok&&result?.choices?.length){
         if(routing)await routing.report("toolbox-text",attempts).catch(()=>{});
