@@ -71,7 +71,8 @@ test("requests crossing the Eastern month boundary settle against their original
   let now=Date.parse("2027-01-01T04:59:59Z"),release,entered;
   const running=new Promise(resolve=>{entered=resolve});
   const reply=new Promise(resolve=>{release=resolve});
-  const r=start({now:()=>now,fetcher:async()=>{entered();return reply}});
+  let calls=0;
+  const r=start({now:()=>now,fetcher:async()=>{if(calls++===0){entered();return reply;}return success();}});
   const first=r.openAI("pongbot",input);await running;
   assert.ok((await r.status()).budget.reservedMicros>0);
   now+=2000;
