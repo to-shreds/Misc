@@ -10,7 +10,7 @@ const freeUrl="https://openrouter.ai/api/v1/chat/completions", oneUrl="https://a
 const token="fixture-studio-token-abcdefghijklmnopqrstuvwxyz";
 const chat=(value=draft,other={})=>Response.json({model:"fixture/free-model:free",choices:[{finish_reason:"stop",message:{content:JSON.stringify(value)}}],usage:{prompt_tokens:150,completion_tokens:60,total_tokens:210,cost:0},...other});
 const responses=(value=draft)=>Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(value)}]}],usage:{input_tokens:150,output_tokens:60,total_tokens:210}});
-async function run(replies,{free=true,method="POST",auth=true,origin="https://to-shreds.github.io",context=ctx,strategy="free-first",spentMicros=0}={}){
+async function run(replies,{free=true,method="POST",auth=true,origin="https://to-shreds.github.io",context=ctx,strategy="free-first",spentMicros=0,oneMinModel="gpt-6.2-sol"}={}){
  const originalFetch=globalThis.fetch;
  const calls=[];
  Object.assign(process.env,{ONEMIN_API_KEY:"fixture-one",OPENAI_API_KEY:"fixture-direct",STUDIO_ACCESS_TOKEN:token});
@@ -18,7 +18,7 @@ async function run(replies,{free=true,method="POST",auth=true,origin="https://to
  delete process.env.STUDIO_ORIGIN;
  globalThis.fetch=async(url,options)=>{calls.push({url,body:JSON.parse(options.body),headers:options.headers});const reply=replies.shift();assert.ok(reply,"unexpected provider request");return typeof reply==="function"?reply():reply;};
  const store=memoryStore();
- if(spentMicros)await store.write({format:1,revision:0,routes:{},history:[],budgetMonth:"2026-12",spentMicros,pending:{},metrics:{}},null);
+ if(spentMicros||oneMinModel!=="gpt-6.2-sol")await store.write({format:1,revision:0,routes:{pongbot:{strategy:"openai-first",model:"gpt-6-luna",oneMinModel}},history:[],budgetMonth:"2026-12",spentMicros,pending:{},metrics:{}},null);
  const router=makeRouting({store,env:{...process.env,VERCEL_ENV:"production"},
   now:()=>Date.parse("2026-12-05T20:00:00Z"),fetcher:globalThis.fetch});
  await router.save({revision:0,feature:"pongbot",route:{strategy,model:"gpt-6-luna"}});
@@ -69,4 +69,9 @@ test("exhausted calendar-month allowance falls back to 1min without a direct req
  const r=await run([chat()],{free:false,strategy:"openai-first",spentMicros:100_000_000});
  assert.equal(r.statusCode,200);assert.equal(r.value.generation.provider,"1min.AI");assert.deepEqual(r.calls.map(c=>c.url),[oneUrl]);
  assert.equal(r.value.attempts[0].outcome,"app_budget_exhausted");
+});
+
+test("Pongbot sends the managed 1min model with compatible parameters",async()=>{
+ const r=await run([chat()],{free:false,strategy:"1min-only",oneMinModel:"gpt-4.1-mini"});
+ assert.equal(r.statusCode,200);assert.equal(r.calls[0].body.model,"gpt-4.1-mini");assert.equal(r.calls[0].body.reasoning_effort,undefined);assert.equal(r.calls[0].body.messages[0].role,"system");assert.equal(r.calls[0].body.response_format.json_schema.strict,true);
 });
