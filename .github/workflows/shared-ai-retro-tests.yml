@@ -15,4 +15,4 @@ jobs:
           node-version: '22'
       - run: node --test SharedAI/test/*.test.mjs
       - run: npm ci --prefix pongbot/ai
-      - run: node --test pongbot/ai/test/routing.test.mjs
+      - run: node --test pongbot/ai/test/routing.test.mjs pongbot/ai/test/routing-store.test.mjs
