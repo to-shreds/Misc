@@ -151,7 +151,7 @@ export default async function handler(req,res){
   if(req.method==="OPTIONS")return res.status(204).end();
   const key=process.env.ONEMIN_API_KEY,access=process.env.TOOLBOX_ACCESS_TOKEN;
   const configured=Boolean(key&&access&&access.length>=32);
-  if(req.method==="GET")return res.status(200).json({service:"AI Toolbox",version:VERSION,configured,maxUploadBytes:MAX_UPLOAD});
+  if(req.method==="GET")return res.status(200).json({service:"AI Toolbox",version:VERSION,managedControls:"managed-ai-controls-v1",deployment:process.env.VERCEL_URL??null,configured,maxUploadBytes:MAX_UPLOAD});
   if(req.method!=="POST")return res.status(405).json({error:"POST required."});
   if(!configured)return res.status(503).json({error:"Toolbox backend is not configured."});
   if(!auth(req.headers.authorization,access))return res.status(401).json({error:"Incorrect or missing AI Toolbox access code."});
