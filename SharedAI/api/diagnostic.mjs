@@ -9,10 +9,10 @@ const fixtures={
  rename:{instruction:"Rename .jpeg filenames to .jpg using a regex. Do not change other names."},
  utility:{instruction:"Propose one uppercase text transformation if available.",context:'{"tools":[{"id":"uppercase","name":"Uppercase text"}]}'},
  "comment-master":{instruction:"Summarize only the visible text.",context:"<w:p><w:r><w:t>Sample sentence.</w:t></w:r></w:p>",consent:true},
- "arcade-memory":{instruction:"Set up two players named A and B on a 4x4 board.",consent:true,routingVersion:2},
- "arcade-settings":{instruction:"Choose hard difficulty.",context:'{"game":"Chess","choices":[{"id":"difficulty","options":[{"value":"easy"},{"value":"hard"}]}]}',consent:true,routingVersion:2},
- "arcade-recommendations":{instruction:"Recommend a two-player game from this catalog.",context:'{"console":"NES","entries":[{"id":1,"title":"Contra"}]}',consent:true,routingVersion:2},
- "arcade-game-bot":{type:"madlibs",level:"grade2",topic:"animals",consent:true,routingVersion:2}
+ "arcade-memory":{instruction:"Set up two players named A and B on a 4x4 board.",consent:true,routingVersion:3},
+ "arcade-settings":{instruction:"Choose hard difficulty.",context:'{"game":"Chess","choices":[{"id":"difficulty","options":[{"value":"easy"},{"value":"hard"}]}]}',consent:true,routingVersion:3},
+ "arcade-recommendations":{instruction:"Recommend a two-player game from this catalog.",context:'{"console":"NES","entries":[{"id":1,"title":"Contra"}]}',consent:true,routingVersion:3},
+ "arcade-game-bot":{type:"madlibs",level:"grade2",topic:"animals",consent:true,routingVersion:3}
 };
 const own=(o,k)=>Object.hasOwn(o,k);
 function auth(header,key){
