@@ -112,7 +112,7 @@ export function createGenerator({env=process.env,getRouting=()=>productionRoutin
  if(req.method==="OPTIONS")return res.status(204).end();
  const free=env.OPENROUTER_API_KEY, primary=env.ONEMIN_API_KEY, direct=env.OPENAI_API_KEY, access=env.STUDIO_ACCESS_TOKEN;
  const configured=Boolean((primary||direct||free)&&access&&access.length>=32);
- if(req.method==="GET")return res.status(200).json({service:"Pongbot Drill Generator",version:VERSION,configured,openrouterConfigured:Boolean(free),openaiConfigured:Boolean(direct)});
+ if(req.method==="GET")return res.status(200).json({service:"Pongbot Drill Generator",version:VERSION,managedControls:"managed-ai-controls-v1",deployment:env.VERCEL_URL??null,configured,openrouterConfigured:Boolean(free),openaiConfigured:Boolean(direct)});
  if(req.method!=="POST")return res.status(405).json({error:"POST required."});
  if(!configured)return res.status(503).json({error:"Generator requires a provider key and the studio access token."});
  const token=String(req.headers.authorization||"");
