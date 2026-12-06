@@ -160,3 +160,17 @@ test('public Arcade uses its working direct free key, never the incompatible rel
  assert.deepEqual(calls.filter(c=>c.url.includes('openrouter.ai')).map(c=>c.body.model),[ARCADE_FREE_MODEL,ARCADE_FREE_MODEL,'openrouter/free']);
  assert.equal(calls.some(c=>c.url.includes('/api/openrouter')||c.url.includes('1min.ai')||c.body.action==='openai'),false);
 });
+
+
+test('shared private feature uses its centrally selected 1min model',async()=>{
+ const calls=[],access='local-fixture-access-abcdefghijklmnopqrstuvwxyz';
+ const handler=createHandler({env:{AI_ACCESS_TOKEN:access,ONEMIN_API_KEY:'fixture',ROUTING_SERVICE_TOKEN:'fixture'},fetcher:async(url,opts)=>{
+ const body=JSON.parse(opts.body);calls.push(body);
+ if(body.action==='policy')return Response.json({order:['1min'],oneMinModel:'qwen3-max'});
+ if(body.action==='report')return Response.json({ok:true});
+ assert.equal(body.model,'qwen3-max');assert.equal(body.temperature,undefined);
+ return Response.json({choices:[{message:{content:'{"settings":{"outKind":"gif"},"summary":"GIF"}'}}]});
+ }});
+ const res=mockRes();await handler({method:'POST',headers:{authorization:'Bearer '+access},body:{task:'media',instruction:'GIF'}},res);
+ assert.equal(res.statusCode,200);assert.equal(res.value.model,'qwen3-max');assert.equal(calls[2].attempts[0].model,'qwen3-max');
+});
