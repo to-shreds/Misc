@@ -27,7 +27,7 @@ test("routing changes are versioned and can roll back without changing spending"
   await assert.rejects(r.save({revision:0,feature:"media",rollback:true}),{code:"stale_policy"});
   await r.save({revision:1,feature:"media",rollback:true});
   assert.equal((await r.policy("media")).strategy,"free-first");
-  await assert.rejects(r.save({revision:2,feature:"torbox",route:{strategy:"openai-first",model:"gpt-6-luna"}}),{code:"invalid_route"});
+  await assert.rejects(r.save({revision:2,feature:"torbox",route:{strategy:"not-a-route",model:"gpt-6-luna"}}),{code:"invalid_route"});
   await assert.rejects(r.save({revision:2,grant:{confirmed:true,capCents:10001,until:"2026-12-31"}}),{code:"grant_obsolete"});
 });
 
@@ -341,4 +341,33 @@ test("admin verification reads actual feature policy, rejects stale revisions an
  assert.equal(good.code,200);assert.equal(good.value.ok,true);assert.equal(good.value.checks.length,3);
  const stale=await call(backend,"verify",env.ROUTING_ADMIN_TOKEN,{revision:123,features:["media"]});assert.equal(stale.value.ok,false);
  assert.notEqual((await call(backend,"verify",env.ROUTING_SHARED_TOKEN,{feature:"media",revision:0})).code,200);
+});
+
+test("managed three-provider routes accept every ordered subset and preserve global switches",async()=>{
+ const r=start();
+ const initial=await r.status();
+ const orders=initial.strategyOrders;
+ const expected=[[],["openrouter"],["1min"],["openai"],["openrouter","1min"],["openrouter","openai"],["1min","openrouter"],["1min","openai"],["openai","openrouter"],["openai","1min"],["openrouter","1min","openai"],["openrouter","openai","1min"],["1min","openrouter","openai"],["1min","openai","openrouter"],["openai","openrouter","1min"],["openai","1min","openrouter"]];
+ assert.deepEqual(new Set(Object.values(orders).map(o=>o.join(","))),new Set(expected.map(o=>o.join(","))));
+ let rev=initial.revision;
+ for(const feature of ["media","html","rename","utility","comment-master","torbox","pongbot"]){
+  for(const [strategy,order] of Object.entries(orders)){
+   const status=await r.save({revision:rev++,feature,route:{strategy}});
+   assert.deepEqual(status.features[feature].order,order,feature+" "+strategy);
+   assert.deepEqual((await r.policy(feature)).order,order);
+  }
+ }
+ await r.save({revision:rev++,feature:"torbox",route:{strategy:"credits-first"}});
+ assert.deepEqual((await r.policy("torbox")).order,["1min","openai"]);
+ await r.save({revision:rev++,providerToggle:{provider:"1min",enabled:false}});
+ assert.deepEqual((await r.policy("torbox")).order,["openai"]);
+ assert.equal((await r.policy("torbox")).strategy,"credits-first");
+ await r.save({revision:rev++,providerToggle:{provider:"1min",enabled:true}});
+ assert.deepEqual((await r.policy("torbox")).order,["1min","openai"]);
+ for(const strategy of ["openai-only","1min-only","openai-first","credits-first","paused"]){
+  const status=await r.save({revision:rev++,feature:"toolbox-text",route:{strategy}});
+  assert.deepEqual(status.features["toolbox-text"].order,orders[strategy]);
+ }
+ await assert.rejects(r.save({revision:rev,feature:"toolbox-text",route:{strategy:"free-only"}}),{code:"invalid_route"});
+ await assert.rejects(r.save({revision:rev,feature:"arcade-game-bot",route:{strategy:"openai-only"}}),{code:"invalid_route"});
 });
