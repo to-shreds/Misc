@@ -15,19 +15,19 @@ const bodyFor={
  'arcade-recommendations':{task:'arcade-recommendations',instruction:'Co-op',context:JSON.stringify({console:'NES',entries:[{id:1,title:'Contra'}]}),consent:true,routingVersion:2},
  'arcade-game-bot':{type:'madlibs',level:'grade2',topic:'animals',consent:true,routingVersion:2}
 };
-async function invoke(feature,{free=()=>Response.json({error:{code:503}},{status:503}),paid,permit=true,ticket=true,body=bodyFor[feature],config=env}={}){
+async function invoke(feature,{free=()=>Response.json({error:{code:503}},{status:503}),paid,permit=true,ticket=true,model,body=bodyFor[feature],config=env}={}){
  const calls=[],reports=[];
  const fetcher=async(url,opts)=>{
   const payload=JSON.parse(opts.body);calls.push({url,payload});
   if(url.includes('/api/routing')){
    assert.equal(payload.feature,feature);
    if(payload.action==='claim-arcade-free')return Response.json({ok:true,...(payload.fallback&&ticket?{fallbackTicket:'fixture-ticket'}:{})});
-   if(payload.action==='claim-arcade-fallback'){assert.equal(payload.ticket,'fixture-ticket');return permit?Response.json({ok:true}):Response.json({error:'arcade_fallback_disabled'},{status:503});}
+   if(payload.action==='claim-arcade-fallback'){assert.equal(payload.ticket,'fixture-ticket');return permit?Response.json({ok:true,...(model?{model}:{})}):Response.json({error:'arcade_fallback_disabled'},{status:503});}
    if(payload.action==='report'){reports.push(payload.attempts);return Response.json({ok:true});}
    assert.fail('Unexpected routing action');
   }
   if(url.includes('openrouter.ai')){assert.equal(opts.headers.Authorization,'Bearer free-key');assert.equal(payload.provider.max_price.prompt,0);return free();}
-  assert.equal(url,'https://api.1min.ai/openai/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer paid-key');assert.equal(payload.model,'gpt-4.1-mini');assert.equal(payload.store,false);
+  assert.equal(url,'https://api.1min.ai/openai/v1/chat/completions');assert.equal(opts.headers.Authorization,'Bearer paid-key');assert.equal(payload.model,model??'gpt-4.1-mini');assert.equal(payload.store,false);if(model)assert.equal(payload.temperature,undefined);
   return paid();
  };
  const handler=feature==='arcade-game-bot'?createGameBotHandler({env:config,fetcher}):createHandler({env:config,fetcher,arcadePublic:true});
@@ -73,4 +73,11 @@ test('missing key, policy pause and denied fallback reservation never bypass gua
  for(const opts of [{permit:false},{ticket:false},{config:{...env,ONEMIN_API_KEY:''}}]){
   const out=await invoke('arcade-memory',{...opts,paid:()=>assert.fail('not allowed')});assert.equal(out.res.code,502);assert.equal(countPaid(out),0);
  }
+});
+
+test('public Arcade fallback uses the model returned by the authorized ticket claim',async()=>{
+ const out=await invoke('arcade-memory',{model:'gpt-6-luna',paid:()=>response(memory)});
+ assert.equal(out.res.code,200);assert.equal(out.res.data.model,'gpt-6-luna');
+ assert.equal(out.calls.find(c=>c.payload.action==='claim-arcade-fallback').payload.includeModel,true);
+ assert.equal(out.reports[0].find(a=>a.provider==='1min').model,'gpt-6-luna');
 });
