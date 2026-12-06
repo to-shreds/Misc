@@ -219,6 +219,28 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
 
   return {
     async status() { return info((await read()).state, now()); },
+    async checkProvider(provider) {
+      const endpoints = {
+        openrouter: ["OPENROUTER_API_KEY","https://openrouter.ai/api/v1/key"],
+        "1min": ["ONEMIN_API_KEY","https://api.1min.ai/openai/v1/models"],
+        openai: ["OPENAI_API_KEY","https://api.openai.com/v1/models"],
+      };
+      if (!own(endpoints,provider)) fail("invalid_provider",400);
+      const [keyName,url]=endpoints[provider], key=env[keyName];
+      if (!key) return {provider,configured:false,ok:false,result:"not_configured"};
+      try {
+        const response=await fetcher(url,{method:"GET",redirect:"error",signal:AbortSignal.timeout(8000),headers:{Authorization:"Bearer "+key,Accept:"application/json"}});
+        if(!response.ok) {
+          try{await response.body?.cancel();}catch{}
+          return {provider,configured:true,ok:false,result:response.status===401||response.status===403?"authentication_rejected":"http_error",status:response.status};
+        }
+        const json=await response.json();
+        const ok=provider==="openrouter"?plain(json?.data):Array.isArray(json?.data);
+        return {provider,configured:true,ok,result:ok?"authenticated":"unexpected_response",status:response.status};
+      } catch {
+        return {provider,configured:true,ok:false,result:"unreachable"};
+      }
+    },
     async policy(feature) { return routeFor((await read()).state, feature); },
     async claimArcadeFree(feature, fallbackRequested = false) {
       if (!['arcade-memory','arcade-settings','arcade-recommendations','arcade-game-bot'].includes(feature)) fail('feature_not_allowed',403);
