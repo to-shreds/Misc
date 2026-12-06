@@ -39,7 +39,7 @@ export function createDiagnostic({env=process.env,fetcher=fetch}={}){
   try{
    const feature=b.feature,before=await policy(feature);
    if(before.revision!==b.revision)return res.status(409).json({...base,ok:false,reason:"stale_policy"});
-   if(!before.order.length||feature.startsWith("arcade-")&&!before.order.includes("openrouter"))return res.status(200).json({...base,ok:false,skipped:true,reason:"disabled"});
+   if(!before.order.length)return res.status(200).json({...base,ok:false,skipped:true,reason:"disabled"});
    const out=capture(),start=Date.now(),body=feature==="arcade-game-bot"?fixtures[feature]:{task:feature,...fixtures[feature]};
    await (feature==="arcade-game-bot"?gameHandler:feature.startsWith("arcade-")?publicHandler:privateHandler)({method:"POST",headers:{origin:"https://to-shreds.github.io",...(feature.startsWith("arcade-")?{}:{authorization:"Bearer "+env.AI_ACCESS_TOKEN})},body},out);
    const after=await policy(feature);
