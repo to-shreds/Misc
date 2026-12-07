@@ -54,6 +54,7 @@ export const FEATURES = {
   "arcade-recommendations": { title: "Arcade Retro recommendations", client: "shared", choices: publicArcade },
   "arcade-game-bot": { title: "Arcade Chat bonus game packs", client: "shared", choices: publicArcade },
   "comment-master": { title: "Comment Master, public or synthetic inputs", client: "shared", choices: shared },
+  "crossword-themes": { title: "Crossword Studio themes", client: "shared", choices: shared },
   torbox: { title: "TorBox Web Player", client: "torbox", choices: shared },
   pongbot: { title: "Pongbot drill generator", client: "local", choices: shared },
   "toolbox-text": { title: "AI Toolbox automatic text chat", client: "local", choices: privateText },
@@ -628,3 +629,4 @@ export function makeRouting({ store, env = process.env, fetcher = fetch, now = D
     },
   };
 }
+

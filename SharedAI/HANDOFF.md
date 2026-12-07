@@ -1,3 +1,9 @@
+# Crossword Studio theme assistance (2026-12-07)
+
+The new private crossword-themes task generates bounded theme proposals for 15 by 15 and 21 by 21 American crossword construction. It validates consent, context and returned answer sets, requires the existing AI_ACCESS_TOKEN and ROUTING_SERVICE_TOKEN, and routes provider/model choices through the central Project Manager feature. It cannot write the grid or certify fillability; the Android app uses its local exact solver for placement and fill. The tokenless Arcade endpoint remains restricted to its existing task set. Existing provider switches, route settings, monthly limits and credentials are preserved. The native client stores the owner-entered gateway token with Android Keystore encryption.
+
+Source changes passed 76 full available SharedAI, router, generation, storage and manager tests on the host. Production deployment and authenticated physical-device theme generation remain to be verified; the Crossword Studio HANDOFF and ProjectStatus record the release outcome. Do not claim a live AI result from synthetic tests. No credentials were accessed or changed.
+
 # Seamless Arcade AI fallback (2026-12-06 UTC)
 
 ## Unified AI controls and live verification (2026-12-06 UTC)

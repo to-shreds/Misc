@@ -9,6 +9,7 @@ const fixtures={
  rename:{instruction:"Rename .jpeg filenames to .jpg using a regex. Do not change other names."},
  utility:{instruction:"Propose one uppercase text transformation if available.",context:'{"tools":[{"id":"uppercase","name":"Uppercase text"}]}'},
  "comment-master":{instruction:"Summarize only the visible text.",context:"<w:p><w:r><w:t>Sample sentence.</w:t></w:r></w:p>",consent:true},
+ "crossword-themes":{instruction:"Propose one coherent, familiar theme involving everyday phrases with colors. Explain weaknesses and include one revealer. Do not claim a grid can be filled.",context:JSON.stringify({gridSize:15,mode:"brainstorm",themeDescription:"",entries:[],revealerPosition:"either",preferFamiliar:true}),consent:true},
  "arcade-memory":{instruction:"Set up two players named A and B on a 4x4 board.",consent:true,routingVersion:3},
  "arcade-settings":{instruction:"Choose hard difficulty.",context:'{"game":"Chess","choices":[{"id":"difficulty","options":[{"value":"easy"},{"value":"hard"}]}]}',consent:true,routingVersion:3},
  "arcade-recommendations":{instruction:"Recommend a two-player game from this catalog.",context:'{"console":"NES","entries":[{"id":1,"title":"Contra"}]}',consent:true,routingVersion:3},
@@ -31,7 +32,7 @@ export function createDiagnostic({env=process.env,fetcher=fetch}={}){
   let b;try{b=typeof req.body==="string"?JSON.parse(req.body):req.body}catch{return res.status(400).json({error:"invalid_request"})}
   const policy=f=>routingCall(env.ROUTING_SERVICE_TOKEN,"policy",f,{},9000,fetcher);
   const base={version,deployment:env.VERCEL_URL??null};
-  if(b?.action==="inspect"&&Array.isArray(b.features)&&b.features.length>=1&&b.features.length<=9&&new Set(b.features).size===b.features.length&&b.features.every(f=>own(fixtures,f))){
+  if(b?.action==="inspect"&&Array.isArray(b.features)&&b.features.length>=1&&b.features.length<=Object.keys(fixtures).length&&new Set(b.features).size===b.features.length&&b.features.every(f=>own(fixtures,f))){
    const rows=await Promise.all(b.features.map(async feature=>{try{return {feature,ok:true,route:await policy(feature)}}catch{return {feature,ok:false,reason:"policy_unavailable"}}}));
    return res.status(200).json({...base,rows});
   }
@@ -49,3 +50,4 @@ export function createDiagnostic({env=process.env,fetcher=fetch}={}){
  };
 }
 export default createDiagnostic();
+
